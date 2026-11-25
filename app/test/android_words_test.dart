@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:upon_thy_head/data/blessing.dart';
 import 'package:upon_thy_head/record/android_words.dart';
@@ -24,6 +25,9 @@ class FakeEngine implements WordsEngine {
   int prepared = 0;
   String? cannot;
 
+  /// Thrown by [prepare], as the native side reports a failure (WordsChannel.kt, "failed").
+  Object? fails;
+
   /// Holds each piece until released, when set.
   Completer<void>? gate;
 
@@ -33,6 +37,7 @@ class FakeEngine implements WordsEngine {
   @override
   Future<({double seconds, List<(double, double)> stretches})> prepare(String path, String language) async {
     if (cannot != null) throw WordsCannot(cannot!);
+    if (fails != null) throw fails!;
     prepared++;
     return (seconds: seconds, stretches: stretches);
   }
@@ -53,6 +58,19 @@ class FakeEngine implements WordsEngine {
 }
 
 void main() {
+  // SPEECH-2: the silence finder failing on the phone (uth_whisper.cpp returns null, the channel
+  // answers "failed") must reach the caller as a failure, never as empty words: empty words would
+  // mark a recording waiting for its words as written, and its audio would be erased.
+  test('a failure on the phone is a failure, not empty words', () async {
+    final dir = await Directory.systemTemp.createTemp('words');
+    addTearDown(() => dir.delete(recursive: true));
+    final engine = FakeEngine([(1, 5)], {1: ['words']})
+      ..fails = PlatformException(code: 'failed', message: 'java.lang.IllegalStateException: the silence model failed');
+    final w = AndroidWords(engine: engine, folder: () async => dir.path);
+    await expectLater(w.transcribe('${dir.path}/a.m4a', SpeechLanguage.english), throwsA(isA<PlatformException>()));
+    expect(engine.asked, isEmpty);
+  });
+
   group('joining into paragraphs, as iPhone does', () {
     test('a silence of two seconds or more starts a paragraph; a shorter one is a space', () {
       final text = WordsRules.join([
