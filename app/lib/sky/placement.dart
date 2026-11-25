@@ -131,7 +131,12 @@ class RingPlacement extends Placement {
 
   /// The whole circle of sky the ring lies on.
   @override
-  List<Vec3> line(List<Blessing> blessings) => const OverheadPlacement().line(blessings);
+  List<Vec3> line(List<Blessing> blessings) {
+    if (blessings.isEmpty) return const [];
+    // the lights sit on the first blessing by time, so the line must too
+    final first = ([...blessings]..sort(_byTime)).first;
+    return const OverheadPlacement().line([first]);
+  }
 
   @override
   String note(Blessing b) => Strings.ringNote;

@@ -46,6 +46,33 @@ void main() {
     }
   });
 
+  test('the line is the circle the lights sit on, whatever order they are passed in', () {
+    Blessing there(String id, DateTime utc, double lat) =>
+        Blessing(id: id, title: id, from: '', utc: utc, utcOffset: Duration.zero, place: Place(lat, 0));
+
+    // same minute: apply orders by id, so the lights are on a (19.4°), not the first passed (f, 40.8°)
+    final f = there('f', t0, 40.8);
+    final a = there('a', t0, 19.4);
+    ring.apply([f, a]);
+    final sameMinute = ring.line([f, a]);
+    expect(sameMinute, isNotEmpty);
+    for (final p in sameMinute) {
+      expect(p.z, closeTo(Vec3.radec(f.ra, f.dec).z, 1e-12));
+      expect(p.z, closeTo(Vec3.radec(a.ra, a.dec).z, 1e-12));
+    }
+
+    // newest first, different times: still the oldest's latitude, as apply uses
+    final older = there('old', t0, 19.4);
+    final newer = there('new', t0.add(const Duration(days: 40)), 40.8);
+    ring.apply([newer, older]);
+    final newestFirst = ring.line([newer, older]);
+    expect(newestFirst, isNotEmpty);
+    for (final p in newestFirst) {
+      expect(p.z, closeTo(Vec3.radec(older.ra, older.dec).z, 1e-12));
+      expect(p.z, closeTo(Vec3.radec(newer.ra, newer.dec).z, 1e-12));
+    }
+  });
+
   test('before the ring is full: a fixed number of degrees a year, and nothing moves as one is added', () {
     final a = at('a', t0), b = at('b', t0.add(year)), c = at('c', t0.add(year * 2.5));
     final now = t0.add(year * 3);
