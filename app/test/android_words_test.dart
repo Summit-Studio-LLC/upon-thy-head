@@ -120,7 +120,23 @@ void main() {
     test('a loop is kept once, with a mark', () {
       expect(WordsRules.cutLoop('and he knows and he knows and he knows and he knows'), 'and he knows …');
       expect(WordsRules.cutLoop('I bless you amen amen amen amen amen'), 'I bless you amen …');
-      expect(WordsRules.cutLoop('amen amen amen'), 'amen …');
+      // Three of one word is a real line, same as "Holy, holy, holy", so it is not where a cut falls.
+      expect(WordsRules.cutLoop('amen amen amen'), 'amen amen amen …');
+    });
+
+    // "Holy, holy, holy" is a real line, said three times. The loop is the four "I bless you"
+    // after it. Both readings of the one piece say the same thing, so the second reading is cut.
+    test('a real line said three times is kept, and only the loop after it is cut', () async {
+      final dir = await Directory.systemTemp.createTemp('words');
+      addTearDown(() => dir.delete(recursive: true));
+      const reading =
+          'Holy, holy, holy is the Lord. He will give you strength and peace. I bless you I bless you I bless you I bless you';
+      final engine = FakeEngine([(1, 10)], {1: [reading, reading]});
+      final w = AndroidWords(engine: engine, folder: () async => dir.path);
+      final t = await w.transcribe('${dir.path}/a.m4a', SpeechLanguage.english);
+      expect(t.text, 'Holy, holy, holy is the Lord. He will give you strength and peace. I bless you …');
+      expect(engine.asked, ['a.m4a@1.0/0.0', 'a.m4a@1.0/0.4'], reason: 'read at 0, then again at 0.4');
+      expect(WordsRules.cutLoop(reading), 'Holy, holy, holy is the Lord. He will give you strength and peace. I bless you …');
     });
 
     test('a loop is read again more freely; if it still loops, it is kept once with a mark', () async {

@@ -74,13 +74,18 @@ abstract final class WordsRules {
   static List<String> _words(String s) =>
       s.toLowerCase().split(RegExp(r"[^\p{L}\p{N}']+", unicode: true)).where((w) => w.isNotEmpty).toList();
 
+  /// The bar [repeats] and [cutLoop] share: one word five times running, or a longer run four
+  /// times. A lower bar in [cutLoop] took "Holy, holy, holy" for a loop and dropped the blessing
+  /// after it.
+  static int _need(int n) => n == 1 ? 5 : 4;
+
   /// Whisper went round in a loop: a word said five times running, a run of two to twelve words
   /// said four times running, or far more words than anyone says in [seconds].
   static bool repeats(String s, {double seconds = 0}) {
     final w = _words(s);
     if (seconds > 0 && w.length > 8 + seconds * 6) return true;
     for (var n = 1; n <= 12; n++) {
-      final need = n == 1 ? 5 : 4;
+      final need = _need(n);
       for (var i = 0; i + n * need <= w.length; i++) {
         var reps = 1;
         while (i + n * (reps + 1) <= w.length && _same(w, i, i + n * reps, n)) {
@@ -106,7 +111,7 @@ abstract final class WordsRules {
     final w = [for (final t in tokens) t.toLowerCase().replaceAll(RegExp(r"[^\p{L}\p{N}']", unicode: true), '')];
     for (var i = 0; i < w.length; i++) {
       for (var n = 1; n <= 12 && i + 2 * n <= w.length; n++) {
-        final need = n == 1 ? 3 : 2;
+        final need = _need(n);
         var reps = 1;
         while (i + n * (reps + 1) <= w.length && _same(w, i, i + n * reps, n)) {
           reps++;
