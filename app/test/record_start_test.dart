@@ -3,17 +3,40 @@
 // is recorded. The real home screen and recording screen, over the harness in
 // recording_faults_test.dart.
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:upon_thy_head/lock/lock.dart';
+import 'package:upon_thy_head/data/blessing.dart';
+import 'package:upon_thy_head/place/where.dart';
 import 'package:upon_thy_head/record/recovery.dart';
+import 'package:upon_thy_head/record/session.dart';
 import 'package:upon_thy_head/record/transcriber.dart';
 import 'package:upon_thy_head/strings.dart';
+import 'package:upon_thy_head/widgets/fade.dart';
 
 import 'recording_faults_test.dart' show folder, pumpHome, session, settle, stage, tap;
+
+/// A microphone that answers only when the test says, and then refuses.
+class SlowRefusingRecorder extends SilentRecorder {
+  final List<Completer<void>> waiting = [];
+  int cancels = 0;
+
+  @override
+  Future<void> start(String path) {
+    final c = Completer<void>();
+    waiting.add(c);
+    return c.future;
+  }
+
+  @override
+  Future<void> cancel() async {
+    cancels++;
+  }
+}
 
 /// A microphone the system will not give.
 class RefusingRecorder extends SilentRecorder {
@@ -45,7 +68,9 @@ void main() {
     expect(rec.starts, 1, reason: 'Begin did not ask the recorder to start');
     final s = session(t);
     expect(s.live && !s.paused, isFalse, reason: 'the recorder never started, yet the session is live and not paused');
-    expect(find.text(Strings.listening).hitTestable(), findsNothing, reason: '"Listening" on screen with nothing being recorded');
+    // the title's own fade is what shows "Listening" (hit-testing cannot see it: the screen ignores touches there)
+    final title = find.ancestor(of: find.byKey(const Key('listening')), matching: find.byType(Fade)).first;
+    expect(t.widget<Fade>(title).on, isFalse, reason: '"Listening" on screen with nothing being recorded');
     // what it says instead, and Begin to try again
     expect(find.text(Strings.couldNotStart), findsOneWidget);
     expect(find.byKey(const Key('begin')).hitTestable(), findsOneWidget);
@@ -58,5 +83,41 @@ void main() {
     await settle(t);
     expect(rec.starts, 2);
     expect(session(t).live, isFalse);
+  });
+
+  test('REC-3: a start that fails late ends only its own Begin, never a later one', () async {
+    final dir = Directory.systemTemp.createTempSync('record_start');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final rec = SlowRefusingRecorder();
+    final s = RecordSession(recorder: rec, audioDir: dir.path)..draft = draftBlessing(DateTime.now(), place: saltLakeTemple);
+    await s.checkPermissions(ask: false);
+    // the session's own steps (the note written at Begin, then start) take as long as the disk does
+    Future<void> until(bool Function() ok) async {
+      while (!ok()) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    }
+
+    unawaited(s.begin());
+    await until(() => rec.waiting.length == 1);
+    // discarded while the first start is still in flight, then Begin again
+    s.discard();
+    unawaited(s.begin());
+    await until(() => rec.waiting.length == 2);
+    // the first start fails now: the second Begin goes on
+    rec.waiting.first.completeError(Exception('Session activation failed'));
+    await Future<void>.delayed(Duration.zero);
+    expect(s.live, isTrue, reason: 'a late failure of the first Begin ended the second');
+    expect(s.couldNotStart, isFalse);
+    // the second fails: that one is ended, and said
+    rec.waiting.last.completeError(Exception('Session activation failed'));
+    await until(() => !s.live);
+    expect(s.couldNotStart, isTrue);
+    // disposed while a start is in flight: a late failure touches nothing
+    unawaited(s.begin());
+    await until(() => rec.waiting.length == 3);
+    s.dispose();
+    rec.waiting.last.completeError(Exception('Session activation failed'));
+    await Future<void>.delayed(Duration.zero);
   });
 }

@@ -1028,8 +1028,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (_session.practice) {
       // the practice puts no light in the sky and keeps nothing
       _engine.setView(SkyView.record);
-      unawaited(_session.begin().then((_) {
-        if (mounted && _session.couldNotStart) {
+      final s = _session;
+      unawaited(s.begin().then((_) {
+        if (mounted && identical(s, _session) && s.couldNotStart) {
           _engine.show?.stop();
           _engine.setView(SkyView.ready);
         }
@@ -1049,8 +1050,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _engine.setView(SkyView.record);
     _engine.show?.start(_engine, draft.ra, draft.dec, SkyView.record, _engine.size);
     draft.language = _session.language.code;
-    unawaited(_session.begin().then((_) {
-      if (mounted && _session.couldNotStart) {
+    final s = _session;
+    unawaited(s.begin().then((_) {
+      if (mounted && identical(s, _session) && s.couldNotStart) {
         _engine.show?.stop();
         _engine.setView(SkyView.ready);
       }
