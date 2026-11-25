@@ -15,7 +15,8 @@ import UIKit
 ///  - `openSettings`: this app's page in the Settings app
 /// Events (iOS → Dart): `active` {away, background}: the app is in front again; `away` is the
 /// seconds since it went to the background (0 if it only went inactive). The cover is lifted when
-/// Dart answers, so a lock decided there is drawn before anything else shows.
+/// Dart answers, so a lock decided there is drawn before anything else shows. With no answer it
+/// stays up when that return may lock.
 enum LockChannel {
   static var channel: FlutterMethodChannel?
 
@@ -145,14 +146,34 @@ enum LockChannel {
 
   // ---- the cover ----
 
+  /// Away for less than this, a return can never lock: half of `lockAfter` (60 s,
+  /// lib/lock/lock.dart), so that a clock read a little early or late here, or a rule that
+  /// changes there, can never turn a return that should lock into one that lifts without asking.
+  static let surelyUnlockedSeconds = 30.0
+
+  /// Which answer to Dart's `active` was the last asked; an older one never lifts a newer cover.
+  static var asked = 0
+
+  /// The number of a return that may lock (from the background, away `surelyUnlockedSeconds` or
+  /// more) that Dart has not yet answered with success, or 0. Sticky: a later call never clears
+  /// it, so it can never lift the cover without an answer. Cleared only by a success for that
+  /// call or a later one: Dart handles the channel's calls in order, so a later success means it
+  /// was handled.
+  static var mayLockUnanswered = 0
+
   static func observeScenes() {
     let nc = NotificationCenter.default
     observers = [
       nc.addObserver(forName: UIScene.willDeactivateNotification, object: nil, queue: .main) { n in
-        if systemPrompt == 0 { place(on: n.object as? UIWindowScene) }
+        if systemPrompt == 0 {
+          // leaving: a late answer to an earlier return must not lift the cover now
+          asked += 1
+          place(on: n.object as? UIWindowScene)
+        }
       },
       nc.addObserver(forName: UIScene.didEnterBackgroundNotification, object: nil, queue: .main) { n in
         leftAt = Date()
+        asked += 1
         // whatever was up, the snapshot the system takes now must show only the sky
         place(on: n.object as? UIWindowScene)
       },
@@ -160,16 +181,33 @@ enum LockChannel {
         let away = leftAt.map { max(0, Date().timeIntervalSince($0)) } ?? 0
         let background = leftAt != nil
         leftAt = nil
-        guard let channel else { return lift() }
-        var lifted = false
-        let liftOnce = {
-          if lifted { return }
-          lifted = true
-          lift()
+        // Lifted on Dart's answer (however late). Without one (an error, no handler, or 1.5 s
+        // gone) only when this return cannot lock, and no earlier return that may lock is still
+        // waiting on its answer.
+        let mayLock = background && away >= surelyUnlockedSeconds
+        guard let channel else {
+          if !mayLock && mayLockUnanswered == 0 { lift() }
+          return
         }
-        channel.invokeMethod("active", arguments: ["away": away, "background": background]) { _ in liftOnce() }
-        // never leave the app covered if Dart does not answer
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { liftOnce() }
+        asked += 1
+        let n = asked
+        if mayLock { mayLockUnanswered = n }
+        var answered = false
+        // No answer lifts only when this return cannot lock and no may-lock return is still waiting.
+        let unanswered = {
+          if !answered && n == asked && !mayLock && mayLockUnanswered == 0 { lift() }
+        }
+        channel.invokeMethod("active", arguments: ["away": away, "background": background]) { result in
+          // An error or no handler is no answer: the same rule as the timer.
+          if result is FlutterError || FlutterMethodNotImplemented.isEqual(result) {
+            unanswered()
+            return
+          }
+          answered = true
+          if mayLockUnanswered != 0 && n >= mayLockUnanswered { mayLockUnanswered = 0 }
+          if n == asked { lift() }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { unanswered() }
       },
     ]
   }

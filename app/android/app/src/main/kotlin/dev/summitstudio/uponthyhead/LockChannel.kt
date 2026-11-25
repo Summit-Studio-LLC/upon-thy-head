@@ -89,6 +89,8 @@ class LockChannel(private val activity: () -> Activity?, private val context: Co
          */
         fun left(a: Activity) {
             leftAt = SystemClock.elapsedRealtime()
+            // leaving: a late answer to an earlier return must not lift the cover while away
+            asked++
             place(a)
         }
 
@@ -98,6 +100,9 @@ class LockChannel(private val activity: () -> Activity?, private val context: Co
             val at = leftAt ?: return lift()
             leftAt = null
             debugSlow = slowActive(a)
+            // This activity may be a new one (the hidden one destroyed, the process still alive).
+            // The cover has to be on it before Dart is asked, or the blessing shows until the answer.
+            moveOnto(a)
             tell((SystemClock.elapsedRealtime() - at) / 1000.0, true)
         }
 
@@ -112,6 +117,7 @@ class LockChannel(private val activity: () -> Activity?, private val context: Co
             if (!has) {
                 if (prompting || !coverOn) return
                 blurred = true
+                asked++
                 place(a)
                 return
             }
@@ -200,8 +206,23 @@ class LockChannel(private val activity: () -> Activity?, private val context: Co
             cover = null
         }
 
-        /** Applied again to each new activity (MainActivity.onCreate). */
-        fun apply(a: Activity) = a.setRecentsScreenshotEnabled(!coverOn)
+        /** The cover is one view on one activity. After that activity is destroyed [cover] still
+         *  points at its window, so [place] would return and the new window would draw the blessing.
+         *  Drop that view and lay the cover on [a]. */
+        private fun moveOnto(a: Activity) {
+            val v = cover ?: return
+            if (!coverOn || v.context === a) return
+            (v.parent as? ViewGroup)?.removeView(v)
+            cover = null
+            place(a)
+        }
+
+        /** Applied again to each new activity (MainActivity.onCreate), after its content view is
+         *  set, so the cover is on that window before it draws. */
+        fun apply(a: Activity) {
+            a.setRecentsScreenshotEnabled(!coverOn)
+            moveOnto(a)
+        }
     }
 
     private val keyguard = context.getSystemService(KeyguardManager::class.java)
