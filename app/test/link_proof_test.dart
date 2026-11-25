@@ -343,6 +343,12 @@ class Harness {
       final answer = script.creates.isEmpty
           ? Answer.created()
           : script.creates.removeAt(0);
+      if (answer.status == 0) {
+        // the request arrived, the answer is lost: the connection is cut with nothing sent
+        final socket = await r.response.detachSocket(writeHeaders: false);
+        socket.destroy();
+        return;
+      }
       final body = answer.body;
       if (body == null) {
         r.response.statusCode = answer.status;
@@ -542,7 +548,7 @@ void main() {
   });
 
   test(
-    'a second 401 key refusal is unavailable after two proven posts',
+    'a second 401 key refusal falls back to one create without proof',
     () async {
       final prover = IosFakeProver()
         ..seed(
@@ -552,25 +558,22 @@ void main() {
         );
       h.script.creates.add(Answer.error(401, 'key'));
       h.script.creates.add(Answer.error(401, 'key'));
+      final locked = sampleLocked();
 
-      expectTrouble(
-        await h.svc(prover).create(sampleLocked()),
-        LinkTrouble.unavailable,
-      );
+      expectMade(await h.svc(prover).create(locked));
 
-      // One retry, then stop. The second 401 also forgets, so the rejected key does not stay.
+      // One retry, then the raw copy once. The second 401 also forgets, so the rejected key does not stay.
       expect(h.challenges, hasLength(2));
-      expect(h.posts, hasLength(2));
-      expect(h.posts.every((p) => p.type == 'application/json'), isTrue);
-      expect(
-        h.seen.where((hit) => hit.type == 'application/octet-stream'),
-        isEmpty,
-      );
+      expect(h.posts, hasLength(3));
+      expect(h.posts.take(2).every((p) => p.type == 'application/json'), isTrue);
+      expect(h.posts[2].type, 'application/octet-stream');
+      expect(h.posts[2].bytes, locked);
       expect(
         proofOf(h.posts[0])['challenge'],
         isNot(proofOf(h.posts[1])['challenge']),
       );
       expect(prover.forgets, 2);
+      expect(prover.forgotten, ['ios-key-existing', 'ios-key-1']);
       expect(prover.keeps, isEmpty);
       expect(prover.log, [
         'assert:ios-key-existing',
@@ -609,33 +612,88 @@ void main() {
     expect(prover.keeps.single.keyId, second['keyId']);
   });
 
-  test(
-    'two 400 proof refusals are unavailable after exactly two posts',
-    () async {
-      final prover = IosFakeProver();
-      h.script.creates.add(Answer.error(400, 'proof'));
-      h.script.creates.add(Answer.error(400, 'proof'));
+  // While the service does not require proof, a phone whose proof fails still shares (decisions,
+  // 2026-11-18): one retry with a fresh challenge, then the raw copy once, never more.
+  test('a phone whose proof fails twice (rooted, failed integrity) still shares without proof', () async {
+    final prover = IosFakeProver();
+    h.script.creates.add(Answer.error(400, 'proof'));
+    h.script.creates.add(Answer.error(400, 'proof'));
+    // even if the answer to the raw copy carried a key pass, nothing is kept: no attestation was taken
+    h.script.creates.add(Answer.created(withKey: true));
+    final locked = sampleLocked();
 
-      expectTrouble(
-        await h.svc(prover).create(sampleLocked()),
-        LinkTrouble.unavailable,
-      );
+    expectMade(await h.svc(prover).create(locked));
 
+    expect(h.challenges, hasLength(2));
+    expect(h.posts, hasLength(3));
+    expect(h.posts.take(2).every((p) => p.type == 'application/json'), isTrue);
+    expect(
+      proofOf(h.posts[0])['challenge'],
+      isNot(proofOf(h.posts[1])['challenge']),
+    );
+    expect(h.posts[2].type, 'application/octet-stream');
+    expect(h.posts[2].bytes, locked);
+    expect(prover.calls, hasLength(2));
+    expect(prover.forgets, 0);
+    expect(prover.keeps, isEmpty);
+  });
+
+  test('the proof budget is shared by both tries', () async {
+    // Each proof fits the budget alone; the two together do not, so the retry is cut short and
+    // the raw copy goes instead.
+    final prover = IosFakeProver()..delay = const Duration(milliseconds: 300);
+    h.script.creates.add(Answer.error(409, 'replay'));
+    final locked = sampleLocked();
+    try {
+      expectMade(await h.svc(prover, proofTimeout: const Duration(milliseconds: 500)).create(locked));
       expect(h.challenges, hasLength(2));
-      expect(h.posts, hasLength(2));
-      expect(h.posts.every((p) => p.type == 'application/json'), isTrue);
-      expect(
-        h.seen.where((hit) => hit.type == 'application/octet-stream'),
-        isEmpty,
-      );
-      expect(
-        proofOf(h.posts[0])['challenge'],
-        isNot(proofOf(h.posts[1])['challenge']),
-      );
-      expect(prover.forgets, 0);
-      expect(prover.keeps, isEmpty);
-    },
-  );
+      expect(h.posts.map((p) => p.type), ['application/json', 'application/octet-stream']);
+      expect(h.posts[1].bytes, locked);
+    } finally {
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+    }
+  });
+
+  test('a proven create whose answer is lost is not sent again', () async {
+    // The service may have stored the copy before the answer was lost; another post could make a
+    // second link. So it is "no internet", and nothing more is sent.
+    final prover = IosFakeProver();
+    h.script.creates.add(Answer(0, null));
+
+    expectTrouble(await h.svc(prover).create(sampleLocked()), LinkTrouble.offline);
+
+    expect(h.challenges, hasLength(1));
+    expect(h.posts, hasLength(1));
+    expect(h.posts.single.type, 'application/json');
+  });
+
+  test('two replays, then one create without proof', () async {
+    final prover = AndroidFakeProver();
+    h.script.creates.add(Answer.error(409, 'replay'));
+    h.script.creates.add(Answer.error(409, 'replay'));
+    final locked = sampleLocked();
+
+    expectMade(await h.svc(prover).create(locked));
+
+    expect(h.challenges, hasLength(2));
+    expect(h.posts.map((p) => p.type), ['application/json', 'application/json', 'application/octet-stream']);
+    expect(h.posts[2].bytes, locked);
+    expect(prover.calls, hasLength(2));
+  });
+
+  test('once proof is required, the fallback is refused and no link is made', () async {
+    // With LINKS_REQUIRE_PROOF=1 the service answers the raw copy 403 proof: "could not make a link",
+    // and nothing is tried after it.
+    final prover = IosFakeProver();
+    h.script.creates.add(Answer.error(400, 'proof'));
+    h.script.creates.add(Answer.error(400, 'proof'));
+    h.script.creates.add(Answer.error(403, 'proof'));
+
+    expectTrouble(await h.svc(prover).create(sampleLocked()), LinkTrouble.unavailable);
+
+    expect(h.challenges, hasLength(2));
+    expect(h.posts.map((p) => p.type), ['application/json', 'application/json', 'application/octet-stream']);
+  });
 
   test('a 403 proof refusal is unavailable and is not sent raw', () async {
     // 403 means the service refused the proof outright. Falling back to the raw copy would repeat
@@ -812,18 +870,19 @@ void main() {
     expect(prover.forgets, 0);
   });
 
-  test('a refused proof whose retry cannot be proven is not sent raw', () async {
-    // The first proof was a replay. The fresh challenge is unusable, so there is no second proof:
-    // that is "could not make a link", never a quiet create without proof.
+  test('a refused proof whose retry cannot be proven sends the raw copy once', () async {
+    // The first proof was a replay and the fresh challenge is unusable, so there is no second
+    // proof: the link is asked for without proof, as any phone without proof does.
     final prover = IosFakeProver();
     h.script.okChallenges = 1;
     h.script.creates.add(Answer.error(409, 'replay'));
+    final locked = sampleLocked();
 
-    expectTrouble(await h.svc(prover).create(sampleLocked()), LinkTrouble.unavailable);
+    expectMade(await h.svc(prover).create(locked));
 
     expect(h.challenges, hasLength(2));
-    expect(h.posts, hasLength(1));
-    expect(h.posts.single.type, 'application/json');
+    expect(h.posts.map((p) => p.type), ['application/json', 'application/octet-stream']);
+    expect(h.posts[1].bytes, locked);
     expect(prover.calls, hasLength(1));
   });
 

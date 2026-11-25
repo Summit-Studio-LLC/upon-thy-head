@@ -239,8 +239,10 @@ class HttpLinkService implements LinkService {
     final p = prover;
     final spent = Stopwatch(); // time spent getting proof, across both tries
     // At most one try again with a fresh challenge, whatever the refusal, so a create never spins
-    // and never spends more than two challenges.
-    var refused = false; // a proof was refused as a replay or as not proving anything
+    // and never spends more than two challenges. While the service does not require proof, a phone
+    // whose proof fails must still share (decisions, 2026-11-18): after that one try, or with no
+    // proof in hand, the link is asked for without proof, once. That weakens nothing, since anyone
+    // may send that now; once proof is required, the service answers it 403 and the link is not made.
     for (var attempt = 0; p != null; attempt++) {
       final left = proofTimeout - spent.elapsed;
       Map<String, String>? proof;
@@ -258,12 +260,7 @@ class HttpLinkService implements LinkService {
         stopped = true;
         spent.stop();
       }
-      if (proof == null) {
-        // A refused proof that cannot be tried again is the end ("could not make a link"), never a
-        // quiet fall back to a create without proof. Anything else without proof is sent without.
-        if (refused) return const CreateFailed(LinkTrouble.unavailable);
-        break;
-      }
+      if (proof == null) break;
       final r = await _send('POST', _at('/api/b'),
           body: Uint8List.fromList(utf8.encode(jsonEncode({'locked': base64Encode(copy), 'proof': proof}))),
           headers: {'Content-Type': 'application/json'});
@@ -280,8 +277,7 @@ class HttpLinkService implements LinkService {
       }
       final proofRefused = (r.status == 409 && e == 'replay') || (r.status == 400 && e == 'proof');
       if (keyRefused || proofRefused) {
-        if (attempt > 0) return const CreateFailed(LinkTrouble.unavailable);
-        refused = proofRefused;
+        if (attempt > 0) break;
         continue;
       }
       return _created(r, p, proof);
