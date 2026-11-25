@@ -32,6 +32,13 @@ class Sheet extends StatefulWidget {
   static bool get anyUp => _up.isNotEmpty;
   static final Set<_SheetState> _up = {};
 
+  /// A screen reader's go back while a sheet is up: the one up last closes, as a tap on its barrier
+  /// does, when it may be closed that way (its [onDismiss]); otherwise nothing.
+  static void dismissTop() {
+    if (_up.isEmpty) return;
+    _up.last.widget.onDismiss?.call();
+  }
+
   @override
   State<Sheet> createState() => _SheetState();
 }
@@ -101,8 +108,6 @@ class _SheetState extends State<Sheet> {
               scopesRoute: true,
               explicitChildNodes: true,
               label: label,
-              // a scrub with focus in the sheet closes it, the same as a tap on its barrier
-              onDismiss: on ? onDismiss : null,
               child: ConstrainedBox(
                 constraints: BoxConstraints(maxHeight: room > 0 ? room : 0),
                 child: SingleChildScrollView(child: child),

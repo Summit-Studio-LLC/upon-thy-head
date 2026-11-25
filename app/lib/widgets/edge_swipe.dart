@@ -15,8 +15,8 @@ import 'sheet.dart';
 ///
 /// Only a drag that begins within [edge] points of the left edge, so a page's own horizontal
 /// gestures are left alone. Nothing while [enabled] is false (the page not in front) or while a
-/// sheet is up. VoiceOver's "go back" (the two-finger scrub) follows the finger: nothing while a
-/// sheet is up or the page has already left, otherwise the same [onBack].
+/// sheet is up. VoiceOver's "go back" (the two-finger scrub) is the same [onBack], but with a sheet
+/// up it closes that sheet first, as a tap on its barrier does ([Sheet.dismissTop]).
 class EdgeSwipeBack extends StatefulWidget {
   const EdgeSwipeBack({
     super.key,
@@ -120,7 +120,9 @@ class EdgeSwipeBackState extends State<EdgeSwipeBack>
       container: true,
       onDismiss: widget.enabled
           ? () {
-              if (Sheet.anyUp || _gone) return; // the same as the finger: the sheet closes first
+              if (_gone) return;
+              // a sheet up closes first, and the page stays
+              if (Sheet.anyUp) return Sheet.dismissTop();
               widget.onBack();
             }
           : null,

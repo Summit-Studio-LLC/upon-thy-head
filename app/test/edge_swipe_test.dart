@@ -153,16 +153,10 @@ void main() {
     void dismiss(SemanticsNode node) =>
         t.binding.renderViews.first.owner!.semanticsOwner!.performAction(node.id, SemanticsAction.dismiss);
 
+    // the first closes the sheet, as a tap on its barrier does, and the page stays
     dismiss(t.getSemantics(find.byKey(const Key('swipe'))));
     await t.pump();
     expect(backs, 0);
-
-    final panel = t.getSemantics(find.byWidgetPredicate(
-      (w) => w is Semantics && w.properties.scopesRoute == true && w.properties.label == 'Given',
-    ));
-    expect(panel.getSemanticsData().hasAction(SemanticsAction.dismiss), isTrue);
-    dismiss(panel);
-    await t.pump();
     expect(t.widget<Sheet>(find.byType(Sheet)).on, isFalse);
     expect(Sheet.anyUp, isFalse);
 

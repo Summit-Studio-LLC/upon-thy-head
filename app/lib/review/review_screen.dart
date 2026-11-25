@@ -242,7 +242,12 @@ class ReviewLayerState extends State<ReviewLayer> with WidgetsBindingObserver {
     _title.text = Strings.isUntitled(b.title) ? '' : b.title;
     _from.text = b.from;
     _for.text = b.recipient;
-    _forFilled = null;
+    // a For that is exactly the name of the family member it is on was filled in from them (it is
+    // only known while the page is open, so it is worked out again): a move clears it
+    // (forAfterWhose); any other name is the person's own and is never touched
+    final owner = Whose.ofBlessing(b);
+    final name = owner is WhosePerson ? widget.people.where((x) => x.id == owner.id).firstOrNull?.name : null;
+    _forFilled = name != null && b.recipient.trim() == name ? name : null;
     _tag.text = '';
     _words.text = _writing ? '' : b.rawText;
     _tags = [...b.tags];
@@ -294,6 +299,9 @@ class ReviewLayerState extends State<ReviewLayer> with WidgetsBindingObserver {
     FocusManager.instance.primaryFocus?.unfocus();
     widget.player.unload();
     _finishing = false;
+    // the date sheet goes with the page, or it stays counted as up and the edge swipe never works
+    // again (a lock, or a screen reader's go back, while it is open)
+    _dating = false;
   }
 
   /// The "For" name as filled in from the family member chosen, while the field still holds just it

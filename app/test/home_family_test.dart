@@ -21,6 +21,8 @@ import 'package:upon_thy_head/share/blessing_file.dart';
 import 'package:upon_thy_head/share/share.dart';
 import 'package:upon_thy_head/strings.dart';
 import 'package:upon_thy_head/theme.dart';
+import 'package:upon_thy_head/widgets/edge_swipe.dart';
+import 'package:upon_thy_head/widgets/sheet.dart';
 
 /// A phone with Face ID that refuses every face, and whose return to the front the test calls.
 class RefusingLock implements LockApi {
@@ -225,7 +227,7 @@ void main() {
     expect(row.personId, james.id);
     expect(row.recipient, 'James', reason: 'the reading page says "For Emma" on James\'s ring');
     h.dispose();
-  }, skip: true); // HOME-9: on with its fix in review_screen.dart
+  });
 
   testWidgets('HOME-9: a name the person typed in For is never changed by a move', (t) async {
     final f = folder(t);
@@ -245,6 +247,50 @@ void main() {
     await tap(t, 'review-back');
     final row = await stored(t, f, d.id);
     expect((row.personId, row.recipient), (james.id, 'Emma Lund'));
+  });
+
+  group('HOME-10: the review page\'s date sheet, and going back', () {
+    void dismiss(WidgetTester t, Finder f) => t.binding.renderViews.first.owner!.semanticsOwner!.performAction(t.getSemantics(f).id, SemanticsAction.dismiss);
+    // the review page's own go back: the edge swipe's node around it
+    Finder reviewPage() => find.ancestor(of: find.byKey(const Key('review-back')), matching: find.byType(EdgeSwipeBack)).first;
+
+    testWidgets('a screen reader\'s go back with Given open closes the sheet first, then the page', (t) async {
+      final h = t.ensureSemantics();
+      final f = folder(t);
+      await keep(t, f, draftOf('entry-1', entered: true));
+      await pumpHome(t, f, lock: AppLock(api: NoLockApi(), startUnlocked: true));
+      await tap(t, 'to-review');
+      await tap(t, 'review-given-row');
+      expect(Sheet.anyUp, isTrue);
+      dismiss(t, reviewPage());
+      await settle(t);
+      expect(Sheet.anyUp, isFalse, reason: 'the date sheet is still up');
+      expect(find.byKey(const Key('review-back')).hitTestable(), findsOneWidget, reason: 'the page left with its sheet up');
+      dismiss(t, reviewPage());
+      await settle(t);
+      expect(find.byKey(const Key('review-back')).hitTestable(), findsNothing, reason: 'the second go back leaves the page');
+      expect(Sheet.anyUp, isFalse);
+      h.dispose();
+    });
+
+    testWidgets('locked with Given open: no sheet is left counted as up after the unlock', (t) async {
+      final f = folder(t);
+      await keep(t, f, draftOf('entry-2', entered: true));
+      final api = RefusingLock();
+      final lock = AppLock(api: api, startUnlocked: true);
+      await pumpHome(t, f, lock: lock);
+      await tap(t, 'to-review');
+      await tap(t, 'review-given-row');
+      expect(Sheet.anyUp, isTrue);
+      await t.runAsync(() => api.active!(const Duration(seconds: 61), true));
+      await settle(t);
+      expect(lock.locked, isTrue);
+      api.answer = true;
+      await t.runAsync(() => lock.unlock());
+      await settle(t);
+      expect(lock.locked, isFalse);
+      expect(Sheet.anyUp, isFalse, reason: 'the hidden review\'s date sheet still counts as up, so no edge swipe works');
+    });
   });
 
   group('HOME-2: the first-run preview of a shared blessing, and the lock', () {
