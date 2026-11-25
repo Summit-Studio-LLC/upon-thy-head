@@ -201,6 +201,90 @@ void main() {
     expect(leaked, isEmpty, reason: 'speech calls: $calls');
   });
 
+  testWidgets('SPEECH-3: a check that ran past its limit cannot touch the recorder during the next one', (tester) async {
+    final root = Directory.systemTemp.createTempSync('phone_check');
+    for (final name in ['tmp', 'support', 'docs', 'cache', 'library', 'downloads']) {
+      Directory('${root.path}/$name').createSync();
+    }
+    final previousPaths = PathProviderPlatform.instance;
+    PathProviderPlatform.instance = _Folders(root.path);
+    addTearDown(() {
+      PathProviderPlatform.instance = previousPaths;
+      _clearChannels();
+      root.deleteSync(recursive: true);
+    });
+
+    // NativeSpeech installs its own handler the first time it is used. Put the mock on after that.
+    NativeSpeech.instance;
+    final calls = <_SpeechCall>[];
+    var closed = false;
+    final gate = Completer<String>();
+    var mics = 0;
+
+    _mock(_speech, (call) async {
+      final path = call.arguments is Map ? (call.arguments as Map)['path'] as String? : null;
+      calls.add(_SpeechCall(call.method, path, closed));
+      return switch (call.method) {
+        'permissions' => {'microphone': 'granted', 'speech': 'denied', 'microphoneAskAgain': false},
+        'stop' => '$root/tmp/microphone-out.m4a',
+        _ => null,
+      };
+    });
+    _mock(_check, (call) async {
+      switch (call.method) {
+        case 'device':
+          return _device();
+        case 'engines':
+          return _engines(available: false);
+        case 'audio':
+          return {'en': '${root.path}/en.m4a', 'es': '${root.path}/es.m4a'};
+        case 'speechAuth':
+          return 'denied';
+        case 'askMicrophone':
+          // Check 5 is held past its three-minute limit; check 6 is answered.
+          return ++mics == 1 ? gate.future : 'granted';
+        case 'inspect':
+          return {'seconds': 1.0, 'format': 'aac', 'sampleRate': 32000, 'channels': 1, 'bytes': 4000, 'peak': -12.0};
+        case 'partSeconds':
+          return {'seconds': 8.0, 'bytes': 12000};
+        case 'backupExcluded':
+          return true;
+        case 'log':
+          return null;
+        default:
+          return null;
+      }
+    });
+    _mock(_lock, (call) async => call.method == 'version' ? 'test' : 'passcode');
+    _mock(_player, (call) async => switch (call.method) { 'load' => 1.0, 'play' => true, _ => null });
+    _mock(_location, (call) async => call.method == 'status' ? 'denied' : null);
+
+    final nav = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(CupertinoApp(navigatorKey: nav, home: const SizedBox.shrink()));
+    unawaited(nav.currentState!.push(CupertinoPageRoute<void>(builder: (_) => const PhoneCheckPage(palette: Palette.lamplight))));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(PhoneCheckPage), findsOneWidget);
+    // every check up to 5 finishes or runs out of time; 5 waits for its microphone past its limit;
+    // check 6 then records
+    for (var i = 0; i < 40 && !calls.any((c) => c.path?.endsWith('phone-check-cutoff.m4a') ?? false); i++) {
+      await tester.pump(const Duration(seconds: 30));
+    }
+    expect(mics, 2, reason: 'check 6 asked for the microphone after check 5 ran out of time: $calls');
+    closed = true; // from here, any recorder call from check 5 is the defect
+    gate.complete('granted');
+    // check 5 makes its file with real IO, which fake time does not run
+    for (var i = 0; i < 10; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump(const Duration(seconds: 1));
+    }
+    await tester.pump(const Duration(minutes: 1));
+    final late = [for (final c in calls) if (c.afterClose && (c.path?.endsWith('microphone.m4a') ?? false)) c.toString()];
+    expect(late, isEmpty, reason: 'speech calls: $calls');
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(minutes: 1));
+  });
+
   testWidgets('SPEECH-12: an empty transcript is not the new engine working', (tester) async {
     addTearDown(_clearChannels);
     NativeSpeech.instance;
@@ -255,7 +339,7 @@ void main() {
     expect(calls, ['start phone-check-cutoff.m4a'], reason: 'the cut-off check is recording');
     // the page closes (what PhoneCheckPageState.dispose does), then a blessing starts
     host.isOpen = false;
-    await releaseRecorder();
+    await releaseCheckAudio();
     await NativeSpeech.instance.start(_realBlessing);
     await tester.pump(const Duration(seconds: 20));
     final outcome = await run;

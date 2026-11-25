@@ -18,6 +18,21 @@ const _lockChannel = MethodChannel('upon_thy_head/lock');
 
 enum _State { waiting, running, done, failed }
 
+/// One check's turn: what its body sees as its page. [open] only while the page is open and this
+/// is still the check whose turn it is.
+class _Turn implements CheckHost {
+  _Turn(this.page);
+  final PhoneCheckPageState page;
+
+  @override
+  bool get open => page._open && identical(page._turn, this);
+
+  @override
+  void showOver(Widget? w) {
+    if (open) page.showOver(w);
+  }
+}
+
 class _Row {
   _Row(this.item);
   final PhoneCheckItem item;
@@ -55,19 +70,43 @@ class PhoneCheckPageState extends State<PhoneCheckPage> implements CheckHost {
   /// The last full report, as copied.
   String report = '';
 
-  /// Cleared in [dispose]. The checks read it (as [CheckHost.open]) so a closed page
-  /// does not keep driving the real recorder.
+  /// Cleared as the page is popped (before its slide away) and in [dispose]. A closed page
+  /// must not keep driving the real recorder: a blessing may use it next.
   bool _open = true;
+
+  /// The check whose turn it is now. A check that ran past its limit loses its turn, so the body
+  /// still running behind it cannot touch the recorder or the player during a later check.
+  _Turn? _turn;
 
   @override
   bool get open => _open;
 
+  void _close() {
+    if (!_open) return;
+    _open = false;
+    _turn = null;
+    // a check may be recording or playing right now; stop it before the person can start a blessing
+    unawaited(releaseCheckAudio());
+  }
+
   @override
   void dispose() {
-    _open = false;
-    // a check may be recording right now; stop it before the person can start a blessing
-    unawaited(releaseRecorder());
+    _close();
     super.dispose();
+  }
+
+  bool _watchingPop = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // closed as the pop starts (Back or the swipe), not after the slide away, so no check acts in
+    // between
+    if (_watchingPop) return;
+    final route = ModalRoute.of(context);
+    if (route == null) return;
+    _watchingPop = true;
+    route.popped.then((_) => _close());
   }
 
   @override
@@ -116,8 +155,9 @@ class PhoneCheckPageState extends State<PhoneCheckPage> implements CheckHost {
         r.said.clear();
       });
       final watch = Stopwatch()..start();
+      final turn = _turn = _Turn(this);
       try {
-        final o = await r.item.body(this).timeout(r.item.limit);
+        final o = await r.item.body(turn).timeout(r.item.limit);
         r.lines = o.lines;
         r.actions = o.actions;
         r.state = _State.done;
@@ -129,12 +169,18 @@ class PhoneCheckPageState extends State<PhoneCheckPage> implements CheckHost {
         r.error = '$e\n${s.toString().trim()}';
         r.state = _State.failed;
         showOver(null);
+      } finally {
+        if (identical(_turn, turn)) _turn = null;
+        // a check that ran past its limit may still be recording or playing; the page is still on
+        // top, so no blessing can be using them yet
+        unawaited(releaseCheckAudio());
       }
       r.took = watch.elapsed;
       _set(() {});
     }
     _set(() => _running = false);
-    await _publish();
+    // a closed page's partial report must not overwrite a newer page's
+    if (_open) await _publish();
   }
 
   Future<void> _act(_Row r, CheckAction a) async {
