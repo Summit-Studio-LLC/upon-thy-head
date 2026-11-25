@@ -58,6 +58,28 @@ String fitLimit(String s, int max) {
   return s.substring(0, end);
 }
 
+/// A one-line field (a title, a name, "Kept by") as every reader takes it: a line break or other
+/// control character pasted into it becomes a space, a broken half of a character becomes U+FFFD,
+/// and it is trimmed and cut to [max]; trimmed again, as the reader trims, so the copy and the
+/// original compare the same.
+String sendable(String s, int max) {
+  final out = StringBuffer();
+  for (var i = 0; i < s.length; i++) {
+    final c = s.codeUnitAt(i);
+    if (c < 0x20 || (c >= 0x7f && c < 0xa0)) {
+      out.write(' ');
+    } else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length && (s.codeUnitAt(i + 1) & 0xfc00) == 0xdc00) {
+      out.writeCharCode(c);
+      out.writeCharCode(s.codeUnitAt(++i));
+    } else if (c >= 0xd800 && c <= 0xdfff) {
+      out.write('\uFFFD');
+    } else {
+      out.writeCharCode(c);
+    }
+  }
+  return fitLimit(out.toString().trim(), max).trim();
+}
+
 /// The record's fields, as a [Blessing] keeps them.
 class BlessingRecord {
   BlessingRecord({
@@ -89,11 +111,11 @@ class BlessingRecord {
   /// page shows what the sender's does.
   factory BlessingRecord.of(Blessing b) => BlessingRecord(
         id: b.id,
-        title: fitLimit(b.title, BlessingLimits.title),
+        title: sendable(b.title, BlessingLimits.title),
         utc: DateTime.fromMillisecondsSinceEpoch(b.utc.millisecondsSinceEpoch ~/ 60000 * 60000, isUtc: true),
         utcOffset: Duration(minutes: b.utcOffset.inMinutes),
-        from: fitLimit(b.from, BlessingLimits.name),
-        recipient: fitLimit(b.recipient, BlessingLimits.name),
+        from: sendable(b.from, BlessingLimits.name),
+        recipient: sendable(b.recipient, BlessingLimits.name),
         tags: [...b.tags],
         language: b.language,
         spoken: b.rawText,
@@ -144,13 +166,14 @@ class BlessingRecord {
   Uint8List toCompactBytes({DateTime? now}) => Uint8List.fromList(utf8.encode(jsonEncode(toJson(now: now))));
 
   /// The minute written as `given`. A month or a year whose light still lies ahead ("November 2026"
-  /// entered on November 3: the 15th) is written as noon on its first day, so every reader, an
-  /// older app's too, takes it as within two days of now; a reader of this version puts the light
-  /// back on the 15th or July 2 ([_anchored]). Every other date is written as kept, as before.
+  /// entered on November 3: the 15th) is written as the first minute of it (midnight on the 1st, or
+  /// on January 1, at its offset), so every reader, an older app's too, takes it as within two days
+  /// of now, with the most room for a receiver whose clock is behind; a reader of this version puts
+  /// the light back on the 15th or July 2 ([_anchored]). Every other date is written as kept.
   DateTime _written(DateTime now) {
     if (precision == DatePrecision.day || !utc.isAfter(now.toUtc())) return utc;
     final local = utc.add(utcOffset);
-    return DateTime.utc(local.year, precision == DatePrecision.month ? local.month : 1, 1, 12).subtract(utcOffset);
+    return DateTime.utc(local.year, precision == DatePrecision.month ? local.month : 1).subtract(utcOffset);
   }
 
   /// Whether [b] already says exactly this: what the reader sees and can restore. Ownership,
@@ -375,8 +398,10 @@ BlessingRecord _record(Map<String, Object?> j, DateTime now) {
 DateTime _anchored(DateTime given, Duration offset, DatePrecision p) {
   if (p == DatePrecision.day) return given;
   final local = given.add(offset);
-  final at = p == DatePrecision.month ? DateTime.utc(local.year, local.month, 15, 12) : DateTime.utc(local.year, 7, 2, 12);
-  return at.subtract(offset);
+  final at = (p == DatePrecision.month ? DateTime.utc(local.year, local.month, 15, 12) : DateTime.utc(local.year, 7, 2, 12)).subtract(offset);
+  // a minute no app writes, at the edge of the range (January 1900 at −18 h): kept as written, so it
+  // is never moved out of the range and refused when sent on
+  return at.year < 1900 ? given : at;
 }
 
 /// The optional `precision`: "day" (or missing, as in every file before version 2), "month", "year".

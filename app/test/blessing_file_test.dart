@@ -284,9 +284,9 @@ void main() {
       final b = entry();
       setGiven(b, DatePrecision.month, 2026, 11);
       final j = jsonDecode(utf8.decode(BlessingRecord.of(b).toFileBytes(now: nov3))) as Map<String, Object?>;
-      // written as noon on the 1st, which every reader (an older app's too) takes
+      // written as the month's first minute, which every reader (an older app's too) takes
       final written = DateTime.parse((j['given'] as String).replaceFirst('Z', ':00Z')).add(b.utcOffset);
-      expect((written.year, written.month, written.day, written.hour), (2026, 11, 1, 12));
+      expect((written.year, written.month, written.day, written.hour, written.minute), (2026, 11, 1, 0, 0));
       final r = roundTrip(b, nov3);
       expect(r.precision, DatePrecision.month);
       expect(r.utc, b.utc);
@@ -307,8 +307,36 @@ void main() {
     test('a month or year already past, and every day-dated blessing, are written exactly as before', () {
       final b = entry();
       setGiven(b, DatePrecision.month, 2026, 8);
-      expect(jsonDecode(utf8.decode(BlessingRecord.of(b).toFileBytes(now: nov3)))['given'], jsonOf(BlessingRecord.of(b))['given']);
-      expect(BlessingRecord.of(surgery).toFileBytes(now: nov3), BlessingRecord.of(surgery).toFileBytes());
+      final given = jsonDecode(utf8.decode(BlessingRecord.of(b).toFileBytes(now: nov3)))['given'] as String;
+      expect(DateTime.parse(given.replaceFirst('Z', ':00Z')), b.utc);
+      expect(jsonDecode(utf8.decode(BlessingRecord.of(surgery).toFileBytes(now: nov3)))['given'], '2026-03-03T16:40Z');
+    });
+
+    test('an accepted month at the edge of the range (January 1900 at −18 h) reads as written', () {
+      final r = ok(readMap({
+        'format': 'upon-thy-head/blessing', 'version': 2, 'id': 'edge', 'given': '1900-01-01T00:00Z', 'offset': -1080, 'words': 'w', 'precision': 'month', //
+      }));
+      expect(r.utc, DateTime.utc(1900));
+      expect(ok(readBlessingFile(r.toFileBytes())).utc, DateTime.utc(1900), reason: 'and sent on, it is still read');
+    });
+
+    test('a line break pasted into a name or title, a cut at a space, and a pair at the limit: read, and the same', () {
+      final b = entry()
+        ..title = '${'a' * 299} Z'
+        ..from = 'Grandpa\nRuiz'
+        ..recipient = '${'e' * 199}🙏';
+      final r = roundTrip(b, nov3);
+      expect(r.title, 'a' * 299);
+      expect(r.from, 'Grandpa Ruiz');
+      expect(r.recipient, 'e' * 199, reason: 'the pair across the limit is left out whole');
+      expect(r.sameAs(b), isTrue, reason: 'opened beside its original, no "this copy is different"');
+    });
+
+    test('"Kept by" past 200 in UTF-16 (19 families of four): the ring is read', () {
+      final b = entry()..personId = 'emma';
+      final ring = readShared(RingBundle.of([b], keptBy: '👨‍👩‍👧‍👦' * 19).toCompactBytes());
+      expect(ring, isA<SharedRing>());
+      expect((ring as SharedRing).ring.keptBy.length, lessThanOrEqualTo(200));
     });
 
     test('a 301-character title, and names past 200: carried to the limit, never refused', () {

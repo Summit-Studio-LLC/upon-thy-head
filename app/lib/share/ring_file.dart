@@ -40,7 +40,7 @@ class RingBundle {
   /// The ring's finished blessings, oldest first. Drafts and entries without a date never travel.
   factory RingBundle.of(Iterable<Blessing> ring, {required String keptBy}) {
     final list = [for (final b in ring) if (!b.draft && b.placed) b]..sort((a, b) => a.utc.compareTo(b.utc));
-    return RingBundle(keptBy: keptBy.trim(), records: [for (final b in list) BlessingRecord.of(b)]);
+    return RingBundle(keptBy: sendable(keptBy, BlessingLimits.name), records: [for (final b in list) BlessingRecord.of(b)]);
   }
 
   Map<String, Object> toJson() => {
