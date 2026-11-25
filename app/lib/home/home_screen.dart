@@ -837,7 +837,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // the oldest still here, on the ring it was recorded for, which need not be the one showing (one
     // recorded while locked is the person's own); the sheet goes only once there is a page to open
     final r = _recovered.where((x) => _family.on(_family.known(x.personId)).any((b) => b.id == x.id)).firstOrNull;
-    if (r == null) return;
+    // every recovery deleted meanwhile from its reading page: nothing left to tell
+    if (r == null) return setState(() => _recoveredSheet = false);
     final ring = _family.known(r.personId);
     if (ring != _ring) _setRing(ring);
     final i = _blessings.indexWhere((b) => b.id == r.id);
@@ -2867,7 +2868,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     blessing: _locked ? null : _session.draft,
                     words: _wordsOf(_session.draft) ?? _session.wordsState,
                     heard: _session.words.trim().isNotEmpty || (_session.draft?.rawText.trim().isNotEmpty ?? false),
-                    audioPath: _session.audioPath,
+                    // locked: no progress of its words either ("3 of 8 parts written")
+                    audioPath: _locked ? null : _session.audioPath,
                     on: _stage == Stage.after,
                     onReview: _reviewNow,
                     onSave: _saveForLater,
