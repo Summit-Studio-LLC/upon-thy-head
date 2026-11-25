@@ -84,16 +84,17 @@
                 <data android:scheme="content"/>
                 <data android:mimeType="application/octet-stream"/>
             </intent-filter>
-            <!-- 3: no type at all, by a name ending ".blessing" (some file managers send no type). -->
+            <!-- 3: no type at all, by a name ending ".blessing" (some file managers send no type).
+                 pathSuffix (Android 12 and later), not pathPattern: a pattern's ".*" stops at the
+                 next literal dot, so a name with more dots than the patterns allow
+                 ("Comfort.before.job.v1.blessing") was never offered. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:scheme="content"/>
                 <data android:scheme="file"/>
                 <data android:host="*"/>
-                <data android:pathPattern=".*\\.blessing"/>
-                <data android:pathPattern=".*\\..*\\.blessing"/>
-                <data android:pathPattern=".*\\..*\\..*\\.blessing"/>
+                <data android:pathSuffix=".blessing"/>
             </intent-filter>
             <!-- 4: shared into the app ("Share → Upon Thy Head"), its own type only. -->
             <intent-filter>
