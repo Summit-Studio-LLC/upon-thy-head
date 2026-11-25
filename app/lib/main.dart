@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
+import 'cupertino_spanish.dart';
 import 'data/audio.dart';
 import 'data/samples.dart';
 import 'data/store.dart';
@@ -72,7 +72,7 @@ class UponThyHeadApp extends StatelessWidget {
       locale: Strings.locale,
       supportedLocales: [for (final l in UiLanguage.values) l.locale],
       // (the Material ones for Android's own copy and paste menu, review_screen.dart)
-      localizationsDelegates: const [GlobalCupertinoLocalizations.delegate, GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate],
+      localizationsDelegates: appLocalizationsDelegates,
       theme: CupertinoThemeData(
         brightness: Brightness.dark,
         primaryColor: palette.light,
