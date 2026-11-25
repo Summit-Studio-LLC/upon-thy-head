@@ -62,6 +62,19 @@ void main() {
     expect(tester.widget<Text>(find.byKey(const Key('sheet-step'))).data, '2 of 5');
   });
 
+  testWidgets('a restore during the sheet slide restores the change still on screen', (tester) async {
+    final b = surgery();
+    await pumpScreen(tester, b);
+    expect(tester.widget<Text>(find.byKey(const Key('sheet-step'))).data, '1 of 5');
+    await tester.tap(find.byKey(const Key('sheet-next')));
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(tester.widget<Text>(find.byKey(const Key('sheet-step'))).data, '1 of 5', reason: 'the sheet is still sliding');
+    await tester.tap(find.byKey(const Key('sheet-restore')));
+    await tester.pump();
+    expect(b.changes[0].kept, isFalse, reason: 'the change still on the sheet is the one restored');
+    expect(b.changes[1].kept, isTrue, reason: 'the next change, already selected, stays kept');
+  });
+
   testWidgets('VoiceOver: each change is a button with its kind and both versions; tapping selects it', (tester) async {
     final handle = tester.ensureSemantics();
     final b = surgery();

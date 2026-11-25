@@ -409,7 +409,9 @@ class ChangesLayerState extends State<ChangesLayer> with TickerProviderStateMixi
     unawaited(widget.onSave());
   }
 
-  void _restoreOrUse() => _set([_sel], !_changes[_sel].kept);
+  /// The sheet keeps showing [_shown] for the 140 ms its words take to slide, while [_sel] has
+  /// already moved on. A tap in that gap must change the change still on screen.
+  void _restoreOrUse() => _set([_shown], !_changes[_shown].kept);
 
   void _all() {
     final anyKept = _changes.any((c) => c.kept);
@@ -712,7 +714,6 @@ class ChangesLayerState extends State<ChangesLayer> with TickerProviderStateMixi
   }
 
   Widget _sheet(Palette p, Blessing b) {
-    final cur = b.changes[_sel];
     return Container(
       key: const Key('changes-sheet'),
       padding: const EdgeInsets.fromLTRB(24, 20, 24, 38),
@@ -818,11 +819,12 @@ class ChangesLayerState extends State<ChangesLayer> with TickerProviderStateMixi
                 ),
               ),
               const SizedBox(height: 20),
+              // Same gap as restore: these follow the change still on screen, not [_sel].
               Row(children: [
                 Expanded(
                   child: PillBtn(
                     key: const Key('sheet-restore'),
-                    label: cur.kept ? Strings.restoreOriginal : Strings.usePolished,
+                    label: shown.kept ? Strings.restoreOriginal : Strings.usePolished,
                     palette: p,
                     kind: PillKind.tonal,
                     height: 48,
@@ -835,13 +837,13 @@ class ChangesLayerState extends State<ChangesLayer> with TickerProviderStateMixi
                 Expanded(
                   child: PillBtn(
                     key: const Key('sheet-keep'),
-                    label: cur.kept ? Strings.keep : Strings.next,
+                    label: shown.kept ? Strings.keep : Strings.next,
                     palette: p,
                     kind: PillKind.primary,
                     height: 48,
                     fontSize: 16,
                     fadeLabel: true,
-                    onTap: () => select(_sel + 1, dir: 1),
+                    onTap: () => select(_shown + 1, dir: 1),
                   ),
                 ),
               ]),
