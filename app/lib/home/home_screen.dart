@@ -803,12 +803,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   /// "Review now" on the sheet: the oldest recovered blessing's review page.
   Future<void> _reviewRecovered() async {
-    if (!_recoveredSheet || _recovered.isEmpty || _stage != Stage.home) return;
-    // it is on the ring it was recorded for, which need not be the one showing (one recorded while
-    // locked is the person's own); the sheet goes only once there is a page to open
-    final id = _recovered.first.id;
-    final ring = _family.known(_recovered.first.personId);
-    if (!_family.on(ring).any((b) => b.id == id)) return;
+    if (!_recoveredSheet || _stage != Stage.home) return;
+    // the oldest still here, on the ring it was recorded for, which need not be the one showing (one
+    // recorded while locked is the person's own); the sheet goes only once there is a page to open
+    final r = _recovered.where((x) => _family.on(_family.known(x.personId)).any((b) => b.id == x.id)).firstOrNull;
+    if (r == null) return;
+    final id = r.id;
+    final ring = _family.known(r.personId);
     setState(() => _recoveredSheet = false);
     if (ring != _ring) _setRing(ring);
     final i = _blessings.indexWhere((b) => b.id == id);
@@ -1168,8 +1169,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<void> _openReview(Blessing b, {required Stage from}) async {
     unawaited(_tryWordsAgain(b));
     unawaited(_writeLaterWords(b));
-    _knownTags = await _store.allTags();
-    if (!mounted) return;
+    try {
+      _knownTags = await _store.allTags();
+    } catch (e) {
+      // the page opens without tag suggestions
+      debugPrint('tags: $e');
+    }
+    // locked meanwhile (the app away past the limit): no page of a blessing while locked
+    if (!mounted || _locked) return;
     _reviewing = b;
     _reviewFrom = from;
     _skyFor(SkyView.review);

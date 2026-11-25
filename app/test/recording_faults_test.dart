@@ -121,8 +121,9 @@ List<String> everythingSaid(WidgetTester t) {
     });
   }
 
-  final root = t.binding.rootPipelineOwner.semanticsOwner?.rootSemanticsNode;
-  if (root != null) walk(root);
+  final root = t.binding.renderViews.first.owner!.semanticsOwner!.rootSemanticsNode;
+  expect(root, isNotNull, reason: 'no semantics tree to read');
+  walk(root!);
   return out;
 }
 
