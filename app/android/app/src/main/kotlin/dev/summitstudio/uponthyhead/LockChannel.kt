@@ -191,6 +191,17 @@ class LockChannel(private val activity: () -> Activity?, private val context: Co
         /** The plain ground over everything, invisible to accessibility. */
         private fun place(a: Activity) {
             if (!coverOn || cover != null) return
+            // what is beneath (the Flutter view, with the page that was showing) is hidden from
+            // TalkBack too while covered: the cover hides only the eye, and it can stay up until Dart
+            // has answered, however long that takes
+            val content = a.findViewById<ViewGroup>(android.R.id.content)
+            if (content != null) {
+                for (i in 0 until content.childCount) {
+                    val c = content.getChildAt(i)
+                    beneath.add(c to c.importantForAccessibility)
+                    c.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                }
+            }
             val v = View(a).apply {
                 setBackgroundColor(GROUND)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -200,10 +211,15 @@ class LockChannel(private val activity: () -> Activity?, private val context: Co
             cover = v
         }
 
+        /** The views [place] hid from accessibility, with what each was before. */
+        private val beneath = ArrayList<Pair<View, Int>>()
+
         private fun lift() {
             val v = cover ?: return
             (v.parent as? ViewGroup)?.removeView(v)
             cover = null
+            for ((c, was) in beneath) c.importantForAccessibility = was
+            beneath.clear()
         }
 
         /** The cover is one view on one activity. After that activity is destroyed [cover] still
@@ -212,8 +228,7 @@ class LockChannel(private val activity: () -> Activity?, private val context: Co
         private fun moveOnto(a: Activity) {
             val v = cover ?: return
             if (!coverOn || v.context === a) return
-            (v.parent as? ViewGroup)?.removeView(v)
-            cover = null
+            lift()
             place(a)
         }
 

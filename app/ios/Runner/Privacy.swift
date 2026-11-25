@@ -224,13 +224,28 @@ enum LockChannel {
     let key = FlutterDartProject.lookupKey(forAsset: "assets/sky/cover.jpg")
     if let path = Bundle.main.path(forResource: key, ofType: nil) { view.image = UIImage(contentsOfFile: path) }
     view.accessibilityElementsHidden = true
+    // what is beneath (the Flutter view, with the page that was showing) is hidden from VoiceOver
+    // too while covered: the cover hides only the eye, and it stays up until Dart has answered
+    view.accessibilityViewIsModal = true
+    if let root = window.rootViewController?.view {
+      beneath = (root, root.accessibilityElementsHidden)
+      root.accessibilityElementsHidden = true
+    }
     window.addSubview(view)
     cover = view
+    UIAccessibility.post(notification: .screenChanged, argument: nil)
   }
 
+  /// The view [place] hid from VoiceOver, with what it was before.
+  static var beneath: (UIView, Bool)?
+
   static func lift() {
-    cover?.removeFromSuperview()
+    guard let c = cover else { return }
+    c.removeFromSuperview()
     cover = nil
+    if let (root, was) = beneath { root.accessibilityElementsHidden = was }
+    beneath = nil
+    UIAccessibility.post(notification: .screenChanged, argument: nil)
   }
 
   static func activeScene() -> UIWindowScene? {
