@@ -445,7 +445,13 @@ class SettingsLanguageControlState extends State<SettingsLanguageControl> {
   @override
   void didUpdateWidget(SettingsLanguageControl oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.code != widget.code) _menu?.invokeMethod<void>('select', {'code': widget.code ?? SettingsLanguageControl.phone});
+    // VoiceOver reads the label from when the button was created. select has to send the new one.
+    if (oldWidget.code != widget.code) {
+      _menu?.invokeMethod<void>('select', {
+        'code': widget.code ?? SettingsLanguageControl.phone,
+        'label': '${Strings.recordingLanguage}: ${SettingsLanguageControl.nameOf(widget.code)}',
+      });
+    }
   }
 
   void _created(int id) {

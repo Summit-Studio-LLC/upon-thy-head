@@ -4,7 +4,7 @@ import UIKit
 /// The language choice on the recording screen: a clear UIButton laid over the words Flutter
 /// draws ("English ⌃⌄"), which opens the system pull-down menu (UIMenu) with English and Español.
 /// lib/record/language_menu.dart places it. Each view talks on `upon_thy_head/language_menu/<id>`:
-///  - Dart → iOS `select` {code}: tick the current language
+///  - Dart → iOS `select` {code, label}: tick the current language; label, when sent, is what VoiceOver reads
 ///  - iOS → Dart `picked` {code}: the person chose one
 ///  - Dart → iOS `debugOpen`, `debugClose`: open and close the menu as a tap would (tests)
 final class LanguageMenuFactory: NSObject, FlutterPlatformViewFactory {
@@ -53,7 +53,10 @@ final class LanguageMenu: NSObject, FlutterPlatformView {
       guard let self else { return result(nil) }
       switch call.method {
       case "select":
-        self.selected = (call.arguments as? [String: Any])?["code"] as? String ?? self.selected
+        let args = call.arguments as? [String: Any]
+        self.selected = args?["code"] as? String ?? self.selected
+        // VoiceOver keeps the creation label unless this replaces it
+        if let label = args?["label"] as? String { self.button.accessibilityLabel = label }
         self.button.menu = self.menu()
         result(nil)
       case "debugOpen":
