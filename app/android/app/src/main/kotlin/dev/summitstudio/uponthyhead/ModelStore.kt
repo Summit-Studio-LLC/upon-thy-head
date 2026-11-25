@@ -214,32 +214,40 @@ class ModelStore(private val context: Context, private val changed: (Map<String,
             c.readTimeout = 20_000
             c.instanceFollowRedirects = true
             c.setRequestProperty("Accept-Encoding", "identity")
+            // Android's own agent names the phone (model, version, build). This download may say the app's name only.
+            c.setRequestProperty("User-Agent", "UponThyHead")
             if (have > 0) c.setRequestProperty("Range", "bytes=$have-")
             try {
                 val code = c.responseCode
                 Log.i(TAG, "GET ${c.url.host} → $code from byte $have")
+                if (code == 416) {
+                    // The range is past the end of what the server will send. The piece on
+                    // disk is still short of the model, so it is not finished: throw it away
+                    // and ask for the whole file, with no Range. A 416 on a request that
+                    // asked for no range is the server refusing the file, and asking again
+                    // would never end.
+                    if (have == 0L || (!part.delete() && part.exists())) throw ServerException("HTTP 416")
+                    return false
+                }
                 val append = when {
                     code == 206 && have > 0 -> true
                     code == 200 -> { have = 0; false } // the server would not resume: start again
-                    code == 416 -> true // nothing more to send
                     code in 500..599 -> throw IOException("server $code")
                     else -> throw ServerException("HTTP $code")
                 }
-                if (code != 416) {
-                    FileOutputStream(part, append).use { out ->
-                        c.inputStream.use { inp ->
-                            val buf = ByteArray(64 * 1024)
-                            while (true) {
-                                if (stopping || Thread.interrupted()) throw InterruptedException()
-                                val n = inp.read(buf)
-                                if (n < 0) break
-                                out.write(buf, 0, n)
-                                have += n
-                                if (have > spec.bytes) break
-                                send(spec)
-                            }
-                            out.fd.sync()
+                FileOutputStream(part, append).use { out ->
+                    c.inputStream.use { inp ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            if (stopping || Thread.interrupted()) throw InterruptedException()
+                            val n = inp.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            have += n
+                            if (have > spec.bytes) break
+                            send(spec)
                         }
+                        out.fd.sync()
                     }
                 }
             } finally {
