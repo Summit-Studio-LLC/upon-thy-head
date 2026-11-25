@@ -32,6 +32,7 @@ class ShareSheet extends StatefulWidget {
     required this.onSent,
     this.onYourLinks,
     this.onFileFailed,
+    this.onFileSent,
   });
 
   final Palette palette;
@@ -46,6 +47,10 @@ class ShareSheet extends StatefulWidget {
   /// The blessing left the phone: a link handed to the share sheet, or the file sent; [completed]
   /// when the system sheet says something was done with it (not cancelled).
   final void Function(Blessing b, bool completed) onSent;
+
+  /// The file was sent (not cancelled): called just before [onSent], so the host can tell a file
+  /// sent from a link (the reading page's question after sending says which is left).
+  final void Function(Blessing b)? onFileSent;
 
   /// "Your links", from the link-made sheet.
   final VoidCallback? onYourLinks;
@@ -215,6 +220,7 @@ class ShareSheetState extends State<ShareSheet> {
     if (!mounted) return;
     if (send == _fileSend) _busy = false;
     // cancelled is not a failure: the sheet stays closed
+    if (done) widget.onFileSent?.call(b);
     widget.onSent(b, done);
   }
 

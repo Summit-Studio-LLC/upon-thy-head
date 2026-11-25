@@ -109,9 +109,9 @@ class ReadLayerState extends State<ReadLayer> with SingleTickerProviderStateMixi
   /// The delete question's words: its links, and what went wrong.
   int _live = 0;
 
-  /// Sent, and a link of it is still live: the sent question says the link keeps working. Sent only
-  /// as a file, there is no link, so it says the file sent stays theirs.
-  bool _sentLinkLive = false;
+  /// Sent as a file: the sent question says the file sent stays theirs; sent as a link, that the
+  /// link keeps working. [_fileSent] is set by the share sheet just before it says it was sent.
+  bool _sentFile = false, _fileSent = false;
   String? _deleteNote;
   bool _deleteBusy = false;
 
@@ -291,18 +291,13 @@ class ReadLayerState extends State<ReadLayer> with SingleTickerProviderStateMixi
     });
   }
 
-  Future<void> _sent(Blessing b, bool completed) async {
+  Future<void> _sent(Blessing b, bool completed, {required bool file}) async {
     if (!completed) return;
     await widget.onSent?.call(b);
     // one passed along: keep a copy, or let it go now
-    if (b.ownership != Ownership.passingOn) return;
-    var live = 0;
-    try {
-      live = await widget.liveLinks?.call(b) ?? 0;
-    } catch (_) {}
-    if (mounted && identical(b, widget.blessing)) {
+    if (mounted && b.ownership == Ownership.passingOn && identical(b, widget.blessing)) {
       setState(() {
-        _sentLinkLive = live > 0;
+        _sentFile = file;
         _sentSheet = true;
       });
     }
@@ -442,7 +437,12 @@ class ReadLayerState extends State<ReadLayer> with SingleTickerProviderStateMixi
               share: widget.share!,
               links: widget.links,
               onClose: () => setState(() => _sharing = false),
-              onSent: (b, done) => unawaited(_sent(b, done)),
+              onFileSent: (_) => _fileSent = true,
+              onSent: (b, done) {
+                final file = _fileSent;
+                _fileSent = false;
+                unawaited(_sent(b, done, file: file));
+              },
               onYourLinks: widget.onYourLinks,
               // the file failed: open the sheet again to say so, so back and leaving the page close it
               onFileFailed: () => setState(() => _sharing = true),
@@ -456,7 +456,7 @@ class ReadLayerState extends State<ReadLayer> with SingleTickerProviderStateMixi
             barrier: true,
             title: Strings.sentTitle,
             body: Strings.sentBody,
-            note: _sentLinkLive ? Strings.sentDeleteNote : Strings.sentFileDeleteNote,
+            note: _sentFile ? Strings.sentFileDeleteNote : Strings.sentDeleteNote,
             noteKey: const Key('sent-note'),
             dangerLabel: Strings.delete,
             safeLabel: Strings.keep,
