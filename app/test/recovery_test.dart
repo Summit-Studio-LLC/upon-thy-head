@@ -219,6 +219,19 @@ void main() {
     expect(await store.count(), 0);
   });
 
+  test('parts not joined at Amen, review finished before the next launch: the recording is kept with it', () async {
+    final (_, draft) = await amenWithoutJoin();
+    draft
+      ..rawText = 'Typed by hand, and the review finished.'
+      ..draft = false;
+    await store.update(draft);
+    await recovery().run();
+    final b = (await store.get(draft.id))!;
+    expect(b.audio, '${draft.id}.m4a', reason: 'never deleted for being finished before it could be joined');
+    expect(b.rawText, 'Typed by hand, and the review finished.');
+    expect(files(), ['${draft.id}.m4a']);
+  });
+
   test('parts not joined at Amen, and still not joinable: kept with their note for the next launch', () async {
     final (_, draft) = await amenWithoutJoin();
     await recovery(joiner: FailingJoiner()).run();

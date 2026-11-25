@@ -234,9 +234,11 @@ class Recovery {
       }
       final stored = await store.get(note.id);
       if (stored != null) {
-        if (stored.audio.isEmpty && stored.draft) {
+        if (stored.audio.isEmpty) {
           // saved at Amen while its parts could not be joined: joined now, into it; its words are
-          // then written from it with the rest, unless some were typed meanwhile (they stand)
+          // then written from it with the rest, unless some were typed meanwhile (they stand). Its
+          // review may have been finished meanwhile, without the recording ever being heard: it is
+          // kept with it all the same rather than lost (deleting the blessing still removes it)
           final String? audio;
           try {
             audio = await joiner.join(audioDir, note.id);
