@@ -70,6 +70,10 @@ class RecordSession extends ChangeNotifier {
   RecordState _state = RecordState.ready;
   bool get live => _state == RecordState.live;
 
+  /// The system would not give the microphone (a phone call, for example); nothing is being recorded.
+  bool get couldNotStart => _couldNotStart;
+  bool _couldNotStart = false;
+
   /// The discard confirmation sheet is up.
   bool get sheet => _sheet;
   bool _sheet = false;
@@ -134,6 +138,7 @@ class RecordSession extends ChangeNotifier {
   Future<void> begin() async {
     if (live || !canBegin) return;
     _state = RecordState.live;
+    _couldNotStart = false;
     _sheet = false;
     _paused = false;
     _clock
@@ -147,6 +152,12 @@ class RecordSession extends ChangeNotifier {
         await recorder.start(_path);
       } catch (e) {
         debugPrint('record: could not start the practice: $e');
+        // still this attempt: a discard while start was in flight has already left ready
+        if (live) {
+          discard();
+          _couldNotStart = true;
+          notifyListeners();
+        }
       }
       return;
     }
@@ -165,6 +176,12 @@ class RecordSession extends ChangeNotifier {
       await recorder.start(_path);
     } catch (e) {
       debugPrint('record: could not start: $e');
+      // still this attempt: a discard while start was in flight has already left ready
+      if (live) {
+        discard();
+        _couldNotStart = true;
+        notifyListeners();
+      }
     }
   }
 

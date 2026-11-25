@@ -124,6 +124,7 @@ class Strings {
   static String get begin => _w.begin;
   static String get beginLabel => _w.beginLabel;
   static String get nothingRecorded => _w.nothingRecorded;
+  static String get couldNotStart => _w.couldNotStart;
   static String get listening => _w.listening;
   static String get discard => _w.discard;
   static String get amen => _w.amen;
@@ -492,6 +493,7 @@ extension WordsCatalogue on Words {
         'begin': begin,
         'beginLabel': beginLabel,
         'nothingRecorded': nothingRecorded,
+        'couldNotStart': couldNotStart,
         'listening': listening,
         'discard': discard,
         'amen': amen,
@@ -944,6 +946,7 @@ class Words {
   String get begin => 'Begin';
   String get beginLabel => 'Begin. Nothing is recorded until you press';
   String get nothingRecorded => 'Nothing is recorded until you press.';
+  String get couldNotStart => 'The microphone could not be started, so nothing was recorded. Try again in a moment.';
   String get listening => 'Listening';
   String get discard => 'Discard';
   String get amen => 'Amen';
@@ -1613,6 +1616,8 @@ class _Spanish implements Words {
   String get beginLabel => 'Comenzar. No se graba nada hasta que lo presiones';
   @override
   String get nothingRecorded => 'No se graba nada hasta que lo presiones.';
+  @override
+  String get couldNotStart => 'No se pudo encender el micrófono, así que no se grabó nada. Inténtalo de nuevo en un momento.';
   @override
   String get listening => 'Escuchando';
   @override

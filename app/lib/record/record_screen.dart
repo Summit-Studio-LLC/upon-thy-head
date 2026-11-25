@@ -135,9 +135,13 @@ class _RecordLayerState extends State<RecordLayer> with SingleTickerProviderStat
 
   /// Under Begin: what Begin does, and the language the blessing will be spoken in.
   Widget _hintAndLanguage(Palette p) => widget.practice
-      ? Text(Strings.practiceHint, key: const Key('practice-hint'), style: sans(13, 18, p.ink3), textAlign: TextAlign.center)
+      ? (s.couldNotStart
+          ? Text(Strings.couldNotStart, key: const Key('could-not-start'), style: sans(13, 18, p.ink2), textAlign: TextAlign.center)
+          : Text(Strings.practiceHint, key: const Key('practice-hint'), style: sans(13, 18, p.ink3), textAlign: TextAlign.center))
       : Column(mainAxisSize: MainAxisSize.min, children: [
-        Text(Strings.nothingRecorded, style: sans(13, 18, p.ink3), textAlign: TextAlign.center),
+        s.couldNotStart
+            ? Text(Strings.couldNotStart, key: const Key('could-not-start'), style: sans(13, 18, p.ink2), textAlign: TextAlign.center)
+            : Text(Strings.nothingRecorded, style: sans(13, 18, p.ink3), textAlign: TextAlign.center),
         const SizedBox(height: 2),
         // the native menu button exists only while this screen is up and ready
         if (widget.active && !s.live)
