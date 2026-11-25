@@ -40,8 +40,13 @@ export interface Store {
    * still settled by claimChallenge.
    */
   hasClaimedChallenge(hash: string): Promise<boolean>;
-  /** Add to a day's totals (day is "2026-11-16", UTC) and return them. Totals carry no identity. */
-  spend(day: string, links: number, bytes: number): Promise<Spent>;
+  /**
+   * Add to a day's totals (day is "2026-11-16", UTC) and return them. Totals carry no identity.
+   * With `limit`, add only when both new totals still fit; otherwise add nothing and return the
+   * current totals with `refused: true`. With no limit, always add. A read of the totals is
+   * `spend(day, 0, 0)`.
+   */
+  spend(day: string, links: number, bytes: number, limit?: Spent): Promise<Spent & { refused?: boolean }>;
   /**
    * Add `by` to one of a day's named counts ("links:proven", "proof:ios:ok", …) and return it.
    * Like the totals, a count says how many, never who. Dropped with the day's totals.
@@ -106,8 +111,12 @@ export class MemoryStore implements Store {
     }
     return n;
   }
-  async spend(day: string, links: number, bytes: number) {
+  async spend(day: string, links: number, bytes: number, limit?: Spent) {
+    // No wait between the read and the write, so two overlapping calls cannot both pass a limit.
     const was = this.days.get(day) ?? { links: 0, bytes: 0 };
+    if (limit && (was.links + links > limit.links || was.bytes + bytes > limit.bytes)) {
+      return { links: was.links, bytes: was.bytes, refused: true };
+    }
     const now = { links: was.links + links, bytes: was.bytes + bytes };
     this.days.set(day, now);
     return now;
@@ -228,7 +237,7 @@ export class FileStore implements Store {
     }
     return n;
   }
-  async spend(day: string, links: number, bytes: number) {
+  async spend(day: string, links: number, bytes: number, limit?: Spent) {
     await mkdir(this.dir, { recursive: true });
     const file = path.join(this.dir, `${day}.day`);
     return this.update(file, async () => {
@@ -236,6 +245,9 @@ export class FileStore implements Store {
       try {
         was = JSON.parse(await readFile(file, "utf8")) as Spent;
       } catch {}
+      if (limit && (was.links + links > limit.links || was.bytes + bytes > limit.bytes)) {
+        return { links: was.links, bytes: was.bytes, refused: true };
+      }
       const now = { links: was.links + links, bytes: was.bytes + bytes };
       await writeFile(`${file}.tmp`, JSON.stringify(now));
       await rename(`${file}.tmp`, file);
@@ -336,11 +348,31 @@ export class UpstashStore implements Store {
     } while (cursor !== "0");
     return n;
   }
-  async spend(day: string, links: number, bytes: number) {
+  async spend(day: string, links: number, bytes: number, limit?: Spent) {
     const key = `day:${day}`;
-    const total = { links: await this.run<number>("HINCRBY", key, "links", links), bytes: await this.run<number>("HINCRBY", key, "bytes", bytes) };
-    await this.run("EXPIRE", key, 3 * 86400);
-    return total;
+    if (!limit) {
+      const total = { links: await this.run<number>("HINCRBY", key, "links", links), bytes: await this.run<number>("HINCRBY", key, "bytes", bytes) };
+      await this.run("EXPIRE", key, 3 * 86400);
+      return total;
+    }
+    // One script, so both fields grow together or not at all. Redis runs it with nothing else in between.
+    const script = `local key = KEYS[1]
+local add_links = tonumber(ARGV[1])
+local add_bytes = tonumber(ARGV[2])
+local max_links = tonumber(ARGV[3])
+local max_bytes = tonumber(ARGV[4])
+local links = tonumber(redis.call('HGET', key, 'links')) or 0
+local bytes = tonumber(redis.call('HGET', key, 'bytes')) or 0
+if links + add_links > max_links or bytes + add_bytes > max_bytes then
+  return {links, bytes, 1}
+end
+links = redis.call('HINCRBY', key, 'links', add_links)
+bytes = redis.call('HINCRBY', key, 'bytes', add_bytes)
+redis.call('EXPIRE', key, tonumber(ARGV[5]))
+return {links, bytes, 0}`;
+    const [gotLinks, gotBytes, refused] = await this.run<number[]>("EVAL", script, 1, key, links, bytes, limit.links, limit.bytes, 3 * 86400);
+    if (Number(refused)) return { links: Number(gotLinks), bytes: Number(gotBytes), refused: true };
+    return { links: Number(gotLinks), bytes: Number(gotBytes) };
   }
   async count(day: string, what: string, by = 1) {
     const n = await this.run<number>("HINCRBY", `count:${day}`, what, by);
@@ -445,12 +477,27 @@ export class PostgresStore implements Store {
     await this.query(`DELETE FROM ${this.tallies} WHERE day < $1`, [old]);
     return Number(rows[0]?.n ?? 0);
   }
-  async spend(day: string, links: number, bytes: number) {
+  async spend(day: string, links: number, bytes: number, limit?: Spent) {
     await this.tables();
+    if (!limit) {
+      const rows = await this.query(
+        `INSERT INTO ${this.days} (day, links, bytes) VALUES ($1, $2, $3) ON CONFLICT (day) DO UPDATE SET links = ${this.days}.links + EXCLUDED.links, bytes = ${this.days}.bytes + EXCLUDED.bytes RETURNING links, bytes`,
+        [day, links, bytes],
+      );
+      return { links: Number(rows[0]?.links ?? 0), bytes: Number(rows[0]?.bytes ?? 0) };
+    }
+    const current = async () => {
+      const rows = await this.query(`SELECT links, bytes FROM ${this.days} WHERE day = $1`, [day]);
+      return { links: Number(rows[0]?.links ?? 0), bytes: Number(rows[0]?.bytes ?? 0), refused: true as const };
+    };
+    // A new day is an INSERT, and the WHERE below only constrains the update. An increment that
+    // cannot fit by itself must not create the row.
+    if (links > limit.links || bytes > limit.bytes) return current();
     const rows = await this.query(
-      `INSERT INTO ${this.days} (day, links, bytes) VALUES ($1, $2, $3) ON CONFLICT (day) DO UPDATE SET links = ${this.days}.links + EXCLUDED.links, bytes = ${this.days}.bytes + EXCLUDED.bytes RETURNING links, bytes`,
-      [day, links, bytes],
+      `INSERT INTO ${this.days} AS t (day, links, bytes) VALUES ($1, $2, $3) ON CONFLICT (day) DO UPDATE SET links = t.links + EXCLUDED.links, bytes = t.bytes + EXCLUDED.bytes WHERE t.links + EXCLUDED.links <= $4 AND t.bytes + EXCLUDED.bytes <= $5 RETURNING links, bytes`,
+      [day, links, bytes, limit.links, limit.bytes],
     );
+    if (rows.length === 0) return current();
     return { links: Number(rows[0]?.links ?? 0), bytes: Number(rows[0]?.bytes ?? 0) };
   }
   async count(day: string, what: string, by = 1) {

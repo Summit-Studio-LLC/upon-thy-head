@@ -275,15 +275,15 @@ export async function create(deps: Deps, input: {
 
   let spent;
   try {
-    spent = await store.spend(day, 1, body.length);
+    spent = await store.spend(day, 1, body.length, { links: LIMITS.dayLinks, bytes: LIMITS.dayBytes });
   } catch {
     return unavailable();
   }
-  later(deps, () => warnIfCrossed(deps, day, spent, { links: 1, bytes: body.length }));
-  if (spent.links > LIMITS.dayLinks || spent.bytes > LIMITS.dayBytes) {
+  if (spent.refused) {
     const midnight = Date.UTC(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8, 10) + 1);
     return refuse(503, "full", { "Retry-After": String(Math.ceil((midnight - now) / 1000)) });
   }
+  later(deps, () => warnIfCrossed(deps, day, spent, { links: 1, bytes: body.length }));
 
   const random = deps.random ?? ((n: number) => new Uint8Array(randomBytes(n)));
   const stop = b64url(random(32));
@@ -314,10 +314,16 @@ export async function read(deps: Deps, input: { id: string; client: string }): P
   const wait = deps.limiter.takeWithCeiling("read", input.client, LIMITS.read, LIMITS.readAll, now);
   if (wait) return slow(wait);
   if (!deps.store) return unavailable();
-  const copy = await deps.store.get(input.id);
+  let copy;
+  try {
+    copy = await deps.store.get(input.id);
+  } catch {
+    return unavailable();
+  }
   if (!copy) return refuse(410, "gone");
   if (copy.expires <= now) {
-    await deps.store.remove(input.id);
+    // An expired copy is gone whether or not this erase works; the sweep erases it later if not.
+    await deps.store.remove(input.id).catch(() => {});
     return refuse(410, "gone");
   }
   return { status: 200, bytes: copy.bytes, headers: { "Content-Type": "application/octet-stream", "Blessing-Expires": iso(copy.expires) } };
@@ -335,14 +341,24 @@ export async function stop(deps: Deps, input: { id: string; authorization: strin
   const wait = deps.limiter.take("stop", input.client, LIMITS.stop, now);
   if (wait) return slow(wait);
   if (!deps.store) return unavailable();
-  const copy = await deps.store.get(input.id);
+  let copy;
+  try {
+    copy = await deps.store.get(input.id);
+  } catch {
+    return unavailable();
+  }
   if (!copy || copy.expires <= now) {
-    if (copy) await deps.store.remove(input.id);
+    // as in read: an expired copy is gone even if this erase fails
+    if (copy) await deps.store.remove(input.id).catch(() => {});
     return refuse(410, "gone");
   }
   const a = Buffer.from(hashOf(token)), b = Buffer.from(copy.stopHash);
   if (a.length !== b.length || !timingSafeEqual(a, b)) return refuse(403, "wrong_token");
-  await deps.store.remove(input.id);
+  try {
+    await deps.store.remove(input.id);
+  } catch {
+    return unavailable();
+  }
   return { status: 204 };
 }
 
@@ -504,19 +520,27 @@ export async function status(deps: Deps): Promise<Answer> {
       counts,
     };
   };
-  return {
-    status: 200,
-    json: {
-      today: await one(dayOf(now)),
-      yesterday: await one(dayOf(now - 86400000)),
-      proof: { offered: !!deps.proof?.secret, required: !!deps.proof?.require, android: !!deps.proof?.play, development: !!deps.proof?.allowDevelopment },
-      warnings: !!deps.alert,
-    },
-  };
+  try {
+    return {
+      status: 200,
+      json: {
+        today: await one(dayOf(now)),
+        yesterday: await one(dayOf(now - 86400000)),
+        proof: { offered: !!deps.proof?.secret, required: !!deps.proof?.require, android: !!deps.proof?.play, development: !!deps.proof?.allowDevelopment },
+        warnings: !!deps.alert,
+      },
+    };
+  } catch {
+    return unavailable();
+  }
 }
 
 /** The scheduled clean-up: erase every copy past its time. */
 export async function sweep(deps: Deps): Promise<Answer> {
   if (!deps.store) return unavailable();
-  return { status: 200, json: { erased: await deps.store.sweep(deps.now()) } };
+  try {
+    return { status: 200, json: { erased: await deps.store.sweep(deps.now()) } };
+  } catch {
+    return unavailable();
+  }
 }

@@ -330,6 +330,23 @@ function fakeUpstash(clock: { now: number }) {
       case "EXPIRE":
         result = 1;
         break;
+      case "EVAL": {
+        // UpstashStore.spend with a limit: one script adds both fields only when both fit.
+        const numkeys = Number(c[2]);
+        const key = String(c[3]);
+        const [addLinks, addBytes, maxLinks, maxBytes] = c.slice(3 + numkeys).map(Number);
+        const h = hashes.get(key);
+        const links = h?.links ?? 0;
+        const bytes = h?.bytes ?? 0;
+        if (links + addLinks > maxLinks || bytes + addBytes > maxBytes) {
+          result = [links, bytes, 1];
+          break;
+        }
+        const next = { ...(h ?? {}), links: links + addLinks, bytes: bytes + addBytes };
+        hashes.set(key, next);
+        result = [next.links, next.bytes, 0];
+        break;
+      }
       default:
         return new Response(JSON.stringify({ error: `ERR unknown command ${c[0]}` }), { status: 400 });
     }
@@ -405,6 +422,30 @@ for (const [name, open] of Object.entries(stores)) {
       clock.now = Date.parse(b.expires) + 1;
       await sweep(deps);
       assert.equal(await store.get(b.id), null, "erased after 30 days");
+    } finally {
+      await done();
+    }
+  });
+  test(`${name} store: a spend that would pass the limit adds nothing`, async () => {
+    const { store, done } = await open({ now: START });
+    try {
+      const day = "2026-11-16";
+      const limit = { links: 2, bytes: 1000 };
+      const under = await store.spend(day, 1, 400, limit);
+      assert.equal(under.refused, undefined);
+      assert.deepEqual(await store.spend(day, 0, 0), { links: 1, bytes: 400 });
+      const exact = await store.spend(day, 1, 600, limit);
+      assert.equal(exact.refused, undefined);
+      assert.deepEqual(await store.spend(day, 0, 0), { links: 2, bytes: 1000 });
+      const over = await store.spend(day, 1, 1, limit);
+      assert.equal(over.refused, true);
+      assert.deepEqual({ links: over.links, bytes: over.bytes }, { links: 2, bytes: 1000 });
+      assert.deepEqual(await store.spend(day, 0, 0), { links: 2, bytes: 1000 });
+      const alone = await store.spend("2026-11-17", 3, 1, limit);
+      assert.equal(alone.refused, true);
+      assert.deepEqual(await store.spend("2026-11-17", 0, 0), { links: 0, bytes: 0 });
+      await store.spend(day, 1, 1);
+      assert.deepEqual(await store.spend(day, 0, 0), { links: 3, bytes: 1001 });
     } finally {
       await done();
     }
