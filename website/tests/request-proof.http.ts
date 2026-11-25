@@ -237,12 +237,13 @@ async function budget(n: number) {
   used += n;
 }
 const baseEnv = (): NodeJS.ProcessEnv => ({
+  NODE_ENV: "production",
   PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR ?? "/tmp",
   USER: process.env.USER, LANG: process.env.LANG ?? "C.UTF-8", LOGNAME: process.env.LOGNAME,
   NEXT_TELEMETRY_DISABLED: "1",
 });
 
-async function start(extra: NodeJS.ProcessEnv) {
+async function start(extra: Partial<NodeJS.ProcessEnv>) {
   await stopNext();
   used = 0;
   const port = await freePort();
@@ -324,7 +325,7 @@ async function openLink(origin: string, id: string) {
   console.log(`GET ${link.pathname}${link.hash} 200 and the fragment decrypts`);
 }
 
-const runtime = (storage: string, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({
+const runtime = (storage: string, extra: Partial<NodeJS.ProcessEnv> = {}): Partial<NodeJS.ProcessEnv> => ({
   LINKS_LOCAL_DIR: storage,
   LINKS_PASS_SECRET: passSecret,
   LINKS_TEST_APP_ATTEST_ROOT: apple.rootPem,
