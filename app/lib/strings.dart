@@ -442,6 +442,7 @@ class Strings {
   static String removePerson(String name) => _w.removePerson(name);
   static String removeTitle(String name) => _w.removeTitle(name);
   static String removeBody(String name, int blessings) => _w.removeBody(name, blessings);
+  static String removeUnfinished(int n) => _w.removeUnfinished(n);
   static String get welcomeFamily => _w.welcomeFamily;
   static String bornOn(DateTime d) => _w.bornOn(d);
   static String get editPersonLede => _w.editPersonLede;
@@ -776,6 +777,7 @@ extension WordsCatalogue on Words {
         'removePerson': removePerson('Emma'),
         'removeTitle': removeTitle('Emma'),
         'removeBody': removeBody('Emma', 7),
+        'removeUnfinished': removeUnfinished(2),
         'welcomeFamily': welcomeFamily,
         'editPersonLede': editPersonLede,
         'handOverRow': handOverRow('Emma'),
@@ -1378,6 +1380,12 @@ class Words {
         1 => "One blessing leaves this phone with $name's ring. This cannot be undone.",
         _ => "${count(blessings)} blessings leave this phone with $name's ring. This cannot be undone.",
       };
+
+  /// After [removeBody], when some of them are not finished (drafts, entries with no date): those
+  /// are never sent when a ring is handed over, so deleting it after sending deletes them for good.
+  String removeUnfinished(int n) => n == 1
+      ? 'One of them is not finished yet. Unfinished blessings are never sent when a ring is handed over.'
+      : '${count(n)} of them are not finished yet. Unfinished blessings are never sent when a ring is handed over.';
 
   /// The welcome's line about family members.
   String get welcomeFamily => 'Keep blessings for yourself, and for your children.';
@@ -2326,6 +2334,10 @@ class _Spanish implements Words {
         1 => 'La única bendición del anillo de $name se irá de este teléfono. Esto no se puede deshacer.',
         _ => 'Las ${count(blessings).toLowerCase()} bendiciones del anillo de $name se irán de este teléfono. Esto no se puede deshacer.',
       };
+  @override
+  String removeUnfinished(int n) => n == 1
+      ? 'Una de ellas aún no está terminada. Las bendiciones sin terminar nunca se envían al entregar un anillo.'
+      : '${count(n)} de ellas aún no están terminadas. Las bendiciones sin terminar nunca se envían al entregar un anillo.';
   @override
   String get welcomeFamily => 'Guarda bendiciones para ti y para tus hijos.';
   @override
