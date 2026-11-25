@@ -146,7 +146,7 @@ void main() {
       expect(l.map((x) => x.stateAt(now)), [LinkState.live, LinkState.stopped, LinkState.expired]);
     });
 
-    test('an ended link loses its token at once and is cleared 30 days after it ended', () async {
+    test('an ended link is cleared, with its token, 30 days after it ended', () async {
       final gone = link('gone', sent: now.subtract(const Duration(days: 61)));
       final stays = link('stays', sent: now.subtract(const Duration(days: 59)));
       for (final l in [gone, stays]) {
@@ -155,8 +155,24 @@ void main() {
       }
       final l = await links.list();
       expect(l.map((x) => x.title), ['stays']);
-      expect(await secrets.names(), isEmpty);
+      // the phone's clock alone says it ended, so its stop token stays until the row goes
+      expect(await secrets.names(), ['link.${stays.id}']);
       expect((await store.links()).map((x) => x.title), ['stays']);
+    });
+
+    test('SHARE-7: a clock that ran fast does not take away Stop from a live link', () async {
+      final made = await links.make(surgery()) as Made;
+      final real = now;
+      // the phone's clock jumps past the link's end; "Your links" is opened
+      now = made.link.expires.add(const Duration(days: 3));
+      expect((await links.list()).single.stateAt(now), LinkState.expired);
+      // the clock is put right: the link is live again, here and at the service
+      now = real;
+      expect((await links.list()).single.stateAt(now), LinkState.live);
+      expect(service.copies, hasLength(1));
+      expect(await links.stop(made.link), StopResult.stopped);
+      expect(service.copies, isEmpty);
+      expect(await secrets.names(), isEmpty);
     });
 
     test('stop: at the service, then here, and the token goes', () async {

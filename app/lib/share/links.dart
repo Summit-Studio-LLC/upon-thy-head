@@ -69,19 +69,19 @@ class Links {
     }
   }
 
-  /// "Your links": every link, newest first, after clearing those that ended a while ago. A link that
-  /// has ended no longer needs its stop token.
+  /// "Your links": every link, newest first, after clearing those that ended a while ago. Its stop
+  /// token goes with the row, not when the phone's clock first says it ended: a clock that ran
+  /// fast and was put right would otherwise leave a live link that can no longer be stopped. (A
+  /// stopped link's token went when the service confirmed it, in [stop].)
   Future<List<SentLink>> list() async {
     final now = _now();
     final out = <SentLink>[];
     for (final l in await store.links()) {
       final ended = l.endedAt(now);
-      if (ended != null) {
+      if (ended != null && now.difference(ended) > keepEnded) {
         await secrets.delete(_secret(l.id));
-        if (now.difference(ended) > keepEnded) {
-          await store.removeLink(l.id);
-          continue;
-        }
+        await store.removeLink(l.id);
+        continue;
       }
       out.add(l);
     }
