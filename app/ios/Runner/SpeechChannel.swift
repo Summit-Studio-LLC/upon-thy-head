@@ -331,47 +331,33 @@ final class SegmentRecorder: NSObject, AVAudioRecorderDelegate {
 
   /// At launch: the recording that would have ended at [target] when the app was closed before Amen.
   /// Its parts on disk are joined into [target] and removed. A part that was never closed is read up
-  /// to its last whole frame. If there are no parts but [target] is there and plays (the app closed
-  /// after the parts were joined), that is the recording. If [target] plays and parts are there too,
-  /// either Amen's join finished and a kill came while its parts were being removed (the target holds
-  /// more than the parts left), or the join was cut short (the parts hold more): the parts are
-  /// joined beside it and the longer is kept, so neither copy is removed while it holds audio the
-  /// other lacks. Done with the file and its length in seconds; nil when nothing was recorded (every
-  /// file empty), after removing the empty parts. On a failure everything is left on disk for the
-  /// next launch.
+  /// to its last whole frame. If [target] is there and plays, that is the recording, whatever parts
+  /// are beside it: [join] puts a file at [target] only once it holds every part with audio that was
+  /// on disk, so parts beside it are ones a kill left while they were being removed after Amen's join
+  /// (or this one), and are already in it. Done with the file and its length in seconds; nil when
+  /// nothing was recorded (every file empty), after removing the empty parts. On a failure everything
+  /// is left on disk for the next launch.
   static func recover(_ target: URL, _ done: @escaping (Result<(URL, Double)?, Error>) -> Void) {
     let fm = FileManager.default
     let parts = partsOnDisk(target)
-    let heard = parts.filter { seconds($0) > 0 }
     let got = fm.fileExists(atPath: target.path) ? seconds(target) : 0
+    if got > 0 {
+      parts.forEach { try? fm.removeItem(at: $0) }
+      return done(.success((target, got)))
+    }
+    let heard = parts.filter { seconds($0) > 0 }
+    // a file at [target] that does not play is not a join (the shipped 1.1 exported in place, and an
+    // export cut short has no index); joining again replaces it
+    try? fm.removeItem(at: target)
     if heard.isEmpty {
       parts.forEach { try? fm.removeItem(at: $0) }
-      if got > 0 { return done(.success((target, got))) }
-      try? fm.removeItem(at: target)
       return done(.success(nil))
     }
-    // a join that does not play (cut short before its index was written) is replaced by joining again
-    if got <= 0 { try? fm.removeItem(at: target) }
-    // Beside a join that plays, the parts are joined into a file of their own. Both are joins of the
-    // same kind of parts, measured the same way, so a target longer by more than half an AAC frame
-    // (16 ms at 32 kHz) holds audio from parts already removed and is kept. Otherwise the new join,
-    // made from every part on disk, takes its place in one move; that also covers a join cut short
-    // whose index reads as whole while its tail is missing. No allowance for how a join measures
-    // against its parts is needed, so nothing depends on how many parts there are.
-    let into = got > 0 ? target.deletingPathExtension().appendingPathExtension("rejoin.m4a") : target
-    try? fm.removeItem(at: into)
-    join(heard, into: into) { r in
+    join(heard, into: target) { r in
       switch r {
       case .success(let url):
-        if url != target {
-          if got > seconds(url) + 0.016 {
-            try? fm.removeItem(at: url)
-          } else {
-            do { _ = try fm.replaceItemAt(target, withItemAt: url) } catch { return done(.failure(error)) }
-          }
-        }
         parts.forEach { try? fm.removeItem(at: $0) }
-        done(.success((target, seconds(target))))
+        done(.success((url, seconds(url))))
       case .failure(let e):
         done(.failure(e))
       }
@@ -397,14 +383,35 @@ final class SegmentRecorder: NSObject, AVAudioRecorderDelegate {
 
   /// The parts one after another in a single .m4a. The AAC frames are copied as they are, not
   /// encoded again, so this is quick and loses nothing. On failure the parts are left on disk.
+  ///
+  /// The export is written beside [out] (`<id>.joining.m4a`) and moved to [out] only once it has
+  /// finished, so a file at [out] is always the whole of [parts]: [recover] keeps it over any parts a
+  /// kill leaves beside it. A kill before the move leaves the parts, and the join is made again.
   static func join(_ parts: [URL], into out: URL, _ done: @escaping (Result<URL, Error>) -> Void) {
-    export(parts, into: out, preset: AVAssetExportPresetPassthrough) { r in
+    let fm = FileManager.default
+    let joining = out.deletingPathExtension().appendingPathExtension("joining.m4a")
+    try? fm.removeItem(at: joining)
+    let finished: (Result<URL, Error>) -> Void = { r in
+      guard case .success = r else {
+        try? fm.removeItem(at: joining)
+        return done(r)
+      }
+      do {
+        // [out] holds nothing to keep here: stop removes it first, and recover joins only when it does not play
+        try? fm.removeItem(at: out)
+        try fm.moveItem(at: joining, to: out)
+      } catch {
+        return done(.failure(error))
+      }
+      done(.success(out))
+    }
+    export(parts, into: joining, preset: AVAssetExportPresetPassthrough) { r in
       if case .failure(let e) = r {
         NSLog("speech: copying the parts failed (%@); encoding them instead", "\(e)")
-        try? FileManager.default.removeItem(at: out)
-        return export(parts, into: out, preset: AVAssetExportPresetAppleM4A, done)
+        try? fm.removeItem(at: joining)
+        return export(parts, into: joining, preset: AVAssetExportPresetAppleM4A, finished)
       }
-      done(r)
+      finished(r)
     }
   }
 
