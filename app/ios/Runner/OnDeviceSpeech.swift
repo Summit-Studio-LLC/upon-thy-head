@@ -53,7 +53,14 @@ enum OnDeviceSpeech {
   nonisolated(unsafe) static var trace: [String] = []
 
   static func log(_ s: @autoclosure () -> String) {
-    guard verbose else { return }
+    // the trace holds the words heard, a blessing's own words: never in a release build, whatever
+    // asks for it (AGENTS.md rule 2)
+    #if DEBUG
+    let on = verbose
+    #else
+    let on = false
+    #endif
+    guard on else { return }
     let line = s()
     trace.append(line)
     print("[speech] \(line)")

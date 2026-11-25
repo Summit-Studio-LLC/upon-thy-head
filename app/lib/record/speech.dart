@@ -94,8 +94,9 @@ class NativeSpeech implements Recorder, Transcriber, AudioJoiner {
     // Android: Whisper on the phone, a piece at a time (android_words.dart, docs/android-plan.md 3.5)
     if (Phone.android) return AndroidWords.instance.transcribe(path, language);
     try {
-      final m = await _channel.invokeMethod<Map<Object?, Object?>>('transcribe', {'path': path, 'language': language.code, 'trace': debugTrace});
-      if (debugTrace) {
+      final m = await _channel.invokeMethod<Map<Object?, Object?>>('transcribe', {'path': path, 'language': language.code, 'trace': kDebugMode && debugTrace});
+      // the trace holds the words heard, a blessing's own words: debug builds only
+      if (kDebugMode && debugTrace) {
         for (final l in (m!['trace'] as List? ?? [])) {
           debugPrint('TRACE $l');
         }
