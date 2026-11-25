@@ -33,6 +33,9 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val ENGINE = "main"
         private var registered = false
+        // the screen-on flag belongs to one window; Dart asks only at Begin, so a new activity
+        // has to be told again
+        private var awake = false
     }
 
     @Deprecated("Android's share sheet is started for a result, to hear when it closes")
@@ -77,6 +80,7 @@ class MainActivity : FlutterActivity() {
         // and 14 the same). Flutter reports the bars' sizes as padding, as on iPhone.
         window.setDecorFitsSystemWindows(false)
         super.onCreate(savedInstanceState)
+        if (awake) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         // with the lock on, recent apps never shows the app (a new activity is told again)
         LockChannel.apply(this)
         if (!registered) {
@@ -134,7 +138,7 @@ class MainActivity : FlutterActivity() {
         lock.setMethodCallHandler(LockChannel({ this }, applicationContext))
         LockChannel.channel = lock
         val words = MethodChannel(m, "upon_thy_head/words")
-        words.setMethodCallHandler(WordsChannel(applicationContext))
+        words.setMethodCallHandler(WordsChannel.shared(applicationContext))
         WordsChannel.channel = words
         MethodChannel(m, "upon_thy_head/location").setMethodCallHandler(LocationChannel({ this }, applicationContext))
         val player = MethodChannel(m, "upon_thy_head/player")
@@ -157,7 +161,8 @@ class MainActivity : FlutterActivity() {
                 (window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0,
             )
             "set" -> {
-                if (call.arguments == true) {
+                awake = call.arguments == true
+                if (awake) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 } else {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

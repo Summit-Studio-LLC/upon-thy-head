@@ -68,6 +68,10 @@ class SpeechChannel(private val activity: () -> Activity?, private val context: 
     private val io = Executors.newSingleThreadExecutor()
     private val prefs = context.getSharedPreferences("permissions", Context.MODE_PRIVATE)
 
+    /** Release logs say nothing of when or how long a blessing was recorded. */
+    private val debuggable =
+        (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
     init {
         recorder(context).onPaused = { paused ->
             channel?.invokeMethod("paused", paused)
@@ -164,7 +168,7 @@ class SpeechChannel(private val activity: () -> Activity?, private val context: 
                 RecordingService.stop(context)
                 r.fold(
                     { f ->
-                        Log.i(TAG, "recording: joined ${f.name}, ${"%.2f".format(Adts.seconds(f))} s")
+                        if (debuggable) Log.i(TAG, "recording: joined ${f.name}, ${"%.2f".format(Adts.seconds(f))} s")
                         result.success(f.path)
                     },
                     { e -> result.error("record", e.toString(), null) },
@@ -227,6 +231,14 @@ class SpeechChannel(private val activity: () -> Activity?, private val context: 
      */
     private fun recover(target: File): Pair<File, Double>? {
         val parts = SegmentRecorder.partsOnDisk(target)
+        // the joined file exists only once a join finished whole (Adts.join renames it into place):
+        // parts beside it are ones Amen had not yet removed when the app closed, and joining them
+        // again would replace the whole recording with its tail
+        val whole = Adts.seconds(target)
+        if (whole > 0) {
+            parts.forEach { it.delete() }
+            return target to whole
+        }
         val heard = parts.filter { Adts.seconds(it) > 0 }
         if (heard.isEmpty()) {
             parts.forEach { it.delete() }
@@ -239,7 +251,7 @@ class SpeechChannel(private val activity: () -> Activity?, private val context: 
         Adts.join(heard, target)
         parts.forEach { it.delete() }
         val s = Adts.seconds(target)
-        Log.i(TAG, "recovery: joined ${heard.size} part(s) into ${target.name}, ${"%.2f".format(s)} s")
+        if (debuggable) Log.i(TAG, "recovery: joined ${heard.size} part(s) into ${target.name}, ${"%.2f".format(s)} s")
         return target to s
     }
 }

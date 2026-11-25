@@ -29,9 +29,26 @@ class WordsChannel(private val context: Context) : MethodChannel.MethodCallHandl
     companion object {
         private const val TAG = "words"
         var channel: MethodChannel? = null
+
+        // configureFlutterEngine runs again for every new activity. A second WordsChannel would
+        // have its own store, and Remove on the new one could not stop the download still running
+        // on the old one (it can also retry). One for the process, on the application context.
+        @Volatile private var instance: WordsChannel? = null
+
+        fun shared(context: Context): WordsChannel {
+            instance?.let { return it }
+            synchronized(this) {
+                return instance ?: WordsChannel(context.applicationContext).also { instance = it }
+            }
+        }
     }
 
     private val main = Handler(Looper.getMainLooper())
+
+    /** Release logs say nothing of a blessing: an error's message can hold its file's name (its id)
+     *  and a wait says when it was recorded, so they are for debug builds only. */
+    private val debuggable = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+    private fun shown(e: Throwable) = if (debuggable) e.toString() else e.javaClass.simpleName
     private val work = Executors.newSingleThreadExecutor { r -> Thread(r, "words") }
     private val models = ModelStore(context) { d -> channel?.invokeMethod("model", d) }
     @Volatile private var spec: ModelStore.Spec? = null
@@ -66,7 +83,7 @@ class WordsChannel(private val context: Context) : MethodChannel.MethodCallHandl
                     main.post {
                         r.fold(
                             { p -> result.success(mapOf("seconds" to p.seconds, "stretches" to p.stretches.map { it.toDouble() })) },
-                            { e -> Log.e(TAG, "prepare: $e"); result.error("failed", e.toString(), null) },
+                            { e -> Log.e(TAG, "prepare: ${shown(e)}"); result.error("failed", e.toString(), null) },
                         )
                     }
                 }
@@ -85,7 +102,7 @@ class WordsChannel(private val context: Context) : MethodChannel.MethodCallHandl
                         Thread.sleep(250)
                         waited += 250
                     }
-                    if (waited > 0) Log.i(TAG, "waited ${waited} ms for a recording to end")
+                    if (waited > 0 && debuggable) Log.i(TAG, "waited ${waited} ms for a recording to end")
                     val r = runCatching {
                         val p = engine.prepare(File(path))
                         engine.piece(p, start, end, language, temperature)
@@ -93,7 +110,7 @@ class WordsChannel(private val context: Context) : MethodChannel.MethodCallHandl
                     main.post {
                         r.fold(
                             { p -> result.success(mapOf("text" to p.text, "noSpeech" to p.noSpeech.toDouble(), "ms" to p.ms)) },
-                            { e -> Log.e(TAG, "piece: $e"); result.error("failed", e.toString(), null) },
+                            { e -> Log.e(TAG, "piece: ${shown(e)}"); result.error("failed", e.toString(), null) },
                         )
                     }
                 }

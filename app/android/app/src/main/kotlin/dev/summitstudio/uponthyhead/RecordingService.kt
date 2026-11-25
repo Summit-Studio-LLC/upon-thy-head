@@ -121,7 +121,7 @@ class RecordingService : Service() {
                     .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "uponthyhead:recording")
                     .apply { acquire(4 * 60 * 60 * 1000L) } // a ceiling, never reached by a blessing
             }
-            Log.i(TAG, "recording: service in the foreground")
+            if (debuggable()) Log.i(TAG, "recording: service in the foreground")
         } catch (e: Exception) {
             // the recording itself goes on while the app is on screen; only the locked part is lost
             Log.e(TAG, "recording: the service could not start: $e")
@@ -145,12 +145,16 @@ class RecordingService : Service() {
         }
     }
 
+    /** Release logs say nothing of when or how long a blessing was recorded (a log line's own time
+     *  would: these two mark its start and its end). */
+    private fun debuggable() = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
     override fun onDestroy() {
         running = false
         wake?.let { if (it.isHeld) it.release() }
         wake = null
         stopForeground(STOP_FOREGROUND_REMOVE)
-        Log.i(TAG, "recording: service stopped")
+        if (debuggable()) Log.i(TAG, "recording: service stopped")
         super.onDestroy()
     }
 }

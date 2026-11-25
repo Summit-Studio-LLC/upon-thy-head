@@ -87,6 +87,10 @@ class WhisperEngine(private val context: Context, private val model: () -> File?
     private var loadedFrom: String? = null
     private var cached: SpeechEngine.Prepared? = null
 
+    /** Release logs say nothing of when or how long a blessing was recorded. */
+    private val debuggable =
+        (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
     override fun cannot(language: String): String? = when {
         WhisperNative.problem != null -> "unavailable"
         language != "en" && language != "es" -> "unavailable"
@@ -116,7 +120,7 @@ class WhisperEngine(private val context: Context, private val model: () -> File?
         val t1 = System.currentTimeMillis()
         val stretches = WhisperNative.speech(vadModel().path, samples, threads) ?: throw IllegalStateException("the silence model failed")
         val t2 = System.currentTimeMillis()
-        Log.i(TAG, "prepared ${path.name}: ${"%.1f".format(samples.size / 16000.0)} s, ${stretches.size / 2} stretches; decoded in ${t1 - t0} ms, cut in ${t2 - t1} ms")
+        if (debuggable) Log.i(TAG, "prepared ${path.name}: ${"%.1f".format(samples.size / 16000.0)} s, ${stretches.size / 2} stretches; decoded in ${t1 - t0} ms, cut in ${t2 - t1} ms")
         return SpeechEngine.Prepared(path.path, samples, stretches).also { cached = it }
     }
 
@@ -155,7 +159,7 @@ class WhisperEngine(private val context: Context, private val model: () -> File?
         val ex = MediaExtractor()
         ex.setDataSource(file.path)
         val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
-            ?: throw IllegalStateException("no audio in ${file.name}")
+            ?: throw IllegalStateException("no audio in the recording")
         ex.selectTrack(track)
         val format = ex.getTrackFormat(track)
         var rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)

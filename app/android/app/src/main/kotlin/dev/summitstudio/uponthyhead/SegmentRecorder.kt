@@ -73,6 +73,10 @@ class SegmentRecorder(private val context: Context) {
     /** Tests: at [stop], the finished file is replaced by a copy of this one. */
     var feed: File? = null
 
+    /** Release logs say nothing of when or how long a blessing was recorded. */
+    private val debuggable =
+        (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
     /**
      * Tests, in a debuggable build only: when `files/debug_mic.pcm` (32 kHz mono 16-bit, little
      * endian) is there at Begin, the samples the microphone delivers are replaced by the file's, one
@@ -82,7 +86,6 @@ class SegmentRecorder(private val context: Context) {
      * in the room goes on through a call; past its end, silence.
      */
     private fun debugSource(): java.io.InputStream? {
-        val debuggable = context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
         val f = File(context.filesDir, "debug_mic.pcm")
         if (!debuggable || !f.exists()) return null
         Log.i(TAG, "recording: the microphone's samples come from ${f.name} (tests)")
@@ -96,7 +99,6 @@ class SegmentRecorder(private val context: Context) {
      * it again in real time (tool/android_words.py). Release builds never look for it.
      */
     private fun debugFed(): File? {
-        val debuggable = context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
         val f = File(context.filesDir, "debug_feed.m4a")
         return if (debuggable && f.exists()) f.also { Log.i(TAG, "recording: replaced at Amen by ${it.name} (tests)") } else null
     }
@@ -169,7 +171,7 @@ class SegmentRecorder(private val context: Context) {
         paused = inCall
         running = true
         watch(true)
-        Log.i(TAG, "recording: started at ${System.currentTimeMillis()} into ${file.name}")
+        if (debuggable) Log.i(TAG, "recording: started at ${System.currentTimeMillis()} into ${file.name}")
         val source = debugSource()
         thread = Thread({ loop(r, encoder, file, source) }, "recording").apply {
             priority = Thread.MAX_PRIORITY
@@ -209,7 +211,7 @@ class SegmentRecorder(private val context: Context) {
                 partCount += 1
                 FileOutputStream(partFile(file, partCount)).also {
                     out = it
-                    Log.i(TAG, "recording: part $partCount")
+                    if (debuggable) Log.i(TAG, "recording: part $partCount") // its time is when the recording began
                     for (w in waiting) it.write(adtsHeader(w))
                     waiting.clear()
                 }
@@ -226,7 +228,7 @@ class SegmentRecorder(private val context: Context) {
                         val b = encoder.getOutputBuffer(i)!!
                         b.position(info.offset); b.limit(info.offset + info.size)
                         val frame = ByteArray(info.size).also { b.get(it) }
-                        try { write(frame) } catch (e: Exception) { Log.e(TAG, "recording: could not write: $e") }
+                        try { write(frame) } catch (e: Exception) { Log.e(TAG, "recording: could not write: ${if (debuggable) e else e.javaClass.simpleName}") }
                     }
                     encoder.releaseOutputBuffer(i, false)
                     if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return
@@ -255,9 +257,9 @@ class SegmentRecorder(private val context: Context) {
                         // the part so far is complete on disk, whatever happens next
                         out?.let { try { it.close() } catch (_: Exception) {} }
                         out = null
-                        Log.i(TAG, "recording: paused; $partCount part(s) kept")
+                        if (debuggable) Log.i(TAG, "recording: paused; $partCount part(s) kept")
                     } else {
-                        Log.i(TAG, "recording: listening again")
+                        if (debuggable) Log.i(TAG, "recording: listening again")
                     }
                 }
                 if (nowPaused || n == 0) { drain(false); continue }
@@ -281,7 +283,7 @@ class SegmentRecorder(private val context: Context) {
             if (i >= 0) encoder.queueInputBuffer(i, 0, 0, fed * 1_000_000L / RATE, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
             if (!paused) drain(true)
         } catch (e: Exception) {
-            Log.e(TAG, "recording: $e")
+            Log.e(TAG, "recording: ${if (debuggable) e else e.javaClass.simpleName}")
         } finally {
             out?.let { try { it.close() } catch (_: Exception) {} }
             out = null
@@ -301,7 +303,7 @@ class SegmentRecorder(private val context: Context) {
             val mine = configs.firstOrNull { it.clientAudioSessionId == session } ?: return
             if (mine.isClientSilenced != silenced) {
                 silenced = mine.isClientSilenced
-                Log.i(TAG, "recording: silenced by the system: $silenced")
+                if (debuggable) Log.i(TAG, "recording: silenced by the system: $silenced")
                 update()
             }
         }
@@ -311,7 +313,7 @@ class SegmentRecorder(private val context: Context) {
         val call = isCallMode(mode)
         if (call != inCall) {
             inCall = call
-            Log.i(TAG, "recording: phone mode $mode")
+            if (debuggable) Log.i(TAG, "recording: phone mode $mode")
             update()
         }
     }
@@ -322,7 +324,7 @@ class SegmentRecorder(private val context: Context) {
         override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = keepBuiltIn("removed", removed)
         private fun keepBuiltIn(what: String, d: Array<out AudioDeviceInfo>) {
             if (d.none { it.isSource }) return
-            Log.i(TAG, "recording: input $what (${d.filter { it.isSource }.joinToString { "${it.type}" }})")
+            if (debuggable) Log.i(TAG, "recording: input $what (${d.filter { it.isSource }.joinToString { "${it.type}" }})")
             builtInMic()?.let { record?.preferredDevice = it }
         }
     }
@@ -378,7 +380,7 @@ class SegmentRecorder(private val context: Context) {
     /** Amen: the parts joined into the one file. [done] runs on the main thread. */
     fun stop(done: (Result<File>) -> Unit) {
         val t = halt() ?: return done(Result.failure(IllegalStateException("not recording")))
-        Log.i(TAG, "recording: stopped at ${System.currentTimeMillis()}")
+        if (debuggable) Log.i(TAG, "recording: stopped at ${System.currentTimeMillis()}")
         val fed = feed ?: debugFed()
         io.execute {
             val r = runCatching {
@@ -403,6 +405,6 @@ class SegmentRecorder(private val context: Context) {
 
     /** The app is going away (swiped from recent apps): close the part; recovery finds it. */
     fun abandon() {
-        halt()?.let { Log.i(TAG, "recording: abandoned; recovery will join ${partsOnDisk(it).size} part(s)") }
+        halt()?.let { if (debuggable) Log.i(TAG, "recording: abandoned; recovery will join ${partsOnDisk(it).size} part(s)") }
     }
 }
