@@ -37,9 +37,10 @@ class RingBundle {
   /// Oldest first.
   final List<BlessingRecord> records;
 
-  /// The ring's finished blessings, oldest first. Drafts and entries without a date never travel.
+  /// The ring's finished blessings, oldest first. Drafts, entries without a date, and one whose
+  /// words are still to come from its recording ([unfinished]) never travel.
   factory RingBundle.of(Iterable<Blessing> ring, {required String keptBy}) {
-    final list = [for (final b in ring) if (!b.draft && b.placed) b]..sort((a, b) => a.utc.compareTo(b.utc));
+    final list = [for (final b in ring) if (!unfinished(b) && b.placed) b]..sort((a, b) => a.utc.compareTo(b.utc));
     return RingBundle(keptBy: sendable(keptBy, BlessingLimits.name), records: [for (final b in list) BlessingRecord.of(b)]);
   }
 

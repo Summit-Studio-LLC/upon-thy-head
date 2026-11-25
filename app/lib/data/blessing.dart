@@ -213,6 +213,11 @@ Blessing enteredBlessing(DateTime now, {required Place place, String personId = 
       precision: DatePrecision.unset,
     );
 
+/// Not finished: a draft, or one finished while its words were still to come from its recording,
+/// which still holds them (no words yet, the recording kept: home_screen.dart, _finishReview).
+/// Never sent with a ring, and named as not finished when it would leave the phone.
+bool unfinished(Blessing b) => b.draft || (b.audio.isNotEmpty && b.rawText.trim().isEmpty);
+
 /// An entry opened and left with nothing in it: no date, no words, no title, names or tags.
 bool isEmptyEntry(Blessing b) =>
     b.entered &&

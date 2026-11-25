@@ -393,7 +393,7 @@ class PersonLayerState extends State<PersonLayer> {
             title: Strings.removeTitle(person.name),
             body: [
               Strings.removeBody(person.name, widget.leaving ?? widget.blessings),
-              if (widget.unfinished > 0) Strings.removeUnfinished(widget.unfinished),
+              if (widget.unfinished > 0) Strings.removeUnfinished(widget.unfinished, of: widget.leaving ?? widget.blessings),
             ].join(' '),
             note: _removeNote,
             noteKey: const Key('remove-note'),

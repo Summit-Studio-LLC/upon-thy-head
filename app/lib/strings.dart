@@ -445,7 +445,7 @@ class Strings {
   static String removePerson(String name) => _w.removePerson(name);
   static String removeTitle(String name) => _w.removeTitle(name);
   static String removeBody(String name, int blessings) => _w.removeBody(name, blessings);
-  static String removeUnfinished(int n) => _w.removeUnfinished(n);
+  static String removeUnfinished(int n, {required int of}) => _w.removeUnfinished(n, of: of);
   static String get welcomeFamily => _w.welcomeFamily;
   static String bornOn(DateTime d) => _w.bornOn(d);
   static String get editPersonLede => _w.editPersonLede;
@@ -781,7 +781,8 @@ extension WordsCatalogue on Words {
         'removePerson': removePerson('Emma'),
         'removeTitle': removeTitle('Emma'),
         'removeBody': removeBody('Emma', 7),
-        'removeUnfinished': removeUnfinished(2),
+        'removeUnfinished': removeUnfinished(2, of: 3),
+        'removeUnfinishedOne': removeUnfinished(1, of: 1),
         'welcomeFamily': welcomeFamily,
         'editPersonLede': editPersonLede,
         'handOverRow': handOverRow('Emma'),
@@ -1388,7 +1389,9 @@ class Words {
 
   /// After [removeBody], when some of them are not finished (drafts, entries with no date): those
   /// are never sent when a ring is handed over, so deleting it after sending deletes them for good.
-  String removeUnfinished(int n) => n == 1
+  String removeUnfinished(int n, {required int of}) => of == 1
+      ? 'It is not finished yet. Unfinished blessings are never sent when a ring is handed over.'
+      : n == 1
       ? 'One of them is not finished yet. Unfinished blessings are never sent when a ring is handed over.'
       : '${count(n)} of them are not finished yet. Unfinished blessings are never sent when a ring is handed over.';
 
@@ -2342,7 +2345,9 @@ class _Spanish implements Words {
         _ => 'Las ${count(blessings).toLowerCase()} bendiciones del anillo de $name se irán de este teléfono. Esto no se puede deshacer.',
       };
   @override
-  String removeUnfinished(int n) => n == 1
+  String removeUnfinished(int n, {required int of}) => of == 1
+      ? 'Aún no está terminada. Las bendiciones sin terminar nunca se envían al entregar un anillo.'
+      : n == 1
       ? 'Una de ellas aún no está terminada. Las bendiciones sin terminar nunca se envían al entregar un anillo.'
       : '${count(n)} de ellas aún no están terminadas. Las bendiciones sin terminar nunca se envían al entregar un anillo.';
   @override

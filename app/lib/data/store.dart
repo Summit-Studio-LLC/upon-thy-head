@@ -64,7 +64,13 @@ abstract class BlessingStore {
   /// where none are saved (typed words stand) and are kept as the first writing if there is none
   /// yet; the state is [status]. No other field is touched, so a copy read before the writing
   /// began (which can take minutes) never writes back an older title, ring or draft.
-  Future<void> writeWords(String id, {required String words, required WordsStatus status});
+  ///
+  /// Its review already finished and its recording kept for these words (`later`): once it has
+  /// words, written or typed, the recording is let go in the same write and its file deleted, so no
+  /// close between the two leaves it attached (a file left by a close just then belongs to nothing,
+  /// and the next launch removes it). True when the recording went. A `later` answered for one
+  /// already `later` changes nothing.
+  Future<bool> writeWords(String id, {required String words, required WordsStatus status});
 
   /// Removes the blessing and its recording.
   Future<void> delete(String id);
@@ -459,17 +465,26 @@ class SqliteBlessingStore implements BlessingStore {
   }
 
   @override
-  Future<void> writeWords(String id, {required String words, required WordsStatus status}) async {
-    _tx(_db, () {
-      final rows = _db.select('SELECT raw_text, first_text FROM blessings WHERE id = ?', [id]);
+  Future<bool> writeWords(String id, {required String words, required WordsStatus status}) async {
+    final gone = _tx(_db, () {
+      final rows = _db.select('SELECT raw_text, first_text, draft, audio, words_state FROM blessings WHERE id = ?', [id]);
       if (rows.isEmpty) throw StateError('No blessing $id to write words to');
+      final r = rows.first;
+      final kept = r['words_state'] == WordsStatus.later.code;
+      if (kept && status == WordsStatus.later) return '';
       // empty as the screens judge it (Dart's trim: line breaks and tabs too, not only spaces)
-      final raw = rows.first['raw_text'] as String, first = rows.first['first_text'] as String;
+      final raw = r['raw_text'] as String, first = r['first_text'] as String, audio = r['audio'] as String;
+      final text = raw.trim().isEmpty ? words : raw;
+      final letGo = kept && r['draft'] == 0 && status != WordsStatus.later && text.trim().isNotEmpty ? audio : '';
       _db.execute(
-        'UPDATE blessings SET raw_text = ?, first_text = ?, words_state = ?, updated_at_ms = ? WHERE id = ?',
-        [raw.trim().isEmpty ? words : raw, first.isEmpty ? words : first, status.code, DateTime.now().toUtc().millisecondsSinceEpoch, id],
+        'UPDATE blessings SET raw_text = ?, first_text = ?, words_state = ?, audio = ?, updated_at_ms = ? WHERE id = ?',
+        [text, first.isEmpty ? words : first, status.code, letGo.isEmpty ? audio : '', DateTime.now().toUtc().millisecondsSinceEpoch, id],
       );
+      return letGo;
     });
+    if (gone.isEmpty) return false;
+    await _deleteFile(gone);
+    return true;
   }
 
   @override
@@ -558,7 +573,7 @@ class SqliteBlessingStore implements BlessingStore {
     if (name.isEmpty) return;
     b.audio = '';
     // the recording only: the rest of the row stays as it is saved, whatever copy [b] is
-    _db.execute('UPDATE blessings SET audio = ?, updated_at_ms = ? WHERE id = ?', ['', DateTime.now().toUtc().millisecondsSinceEpoch, b.id]);
+    _quietly(() => _db.execute('UPDATE blessings SET audio = ?, updated_at_ms = ? WHERE id = ?', ['', DateTime.now().toUtc().millisecondsSinceEpoch, b.id]));
     if (_db.updatedRows != 1) throw StateError('No blessing ${b.id} to update');
     await _deleteFile(name);
   }

@@ -10,14 +10,17 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart' as sql;
 import 'package:upon_thy_head/data/blessing.dart';
 import 'package:upon_thy_head/data/samples.dart';
+import 'package:upon_thy_head/data/store.dart';
 import 'package:upon_thy_head/people/family.dart';
 import 'package:upon_thy_head/people/person.dart';
 import 'package:upon_thy_head/record/transcriber.dart';
 import 'package:upon_thy_head/share/blessing_file.dart';
 import 'package:upon_thy_head/share/link_crypto.dart';
 import 'package:upon_thy_head/share/link_service.dart';
+import 'package:upon_thy_head/share/ring_file.dart';
 import 'package:upon_thy_head/share/links.dart';
 import 'package:upon_thy_head/share/share.dart';
 import 'package:upon_thy_head/strings.dart';
@@ -77,6 +80,16 @@ class _Share implements ShareApi {
   Future<void> dismiss() async {}
   @override
   Future<void> clean() async {}
+}
+
+/// Speech that answers every recording with an error, as the iPhone's can.
+class _FailingWords implements Transcriber {
+  int asked = 0;
+  @override
+  Future<Transcript> transcribe(String path, SpeechLanguage language) async {
+    asked++;
+    throw StateError('speech failed');
+  }
 }
 
 /// The microphone, counting.
@@ -349,10 +362,113 @@ void main() {
 
   test('HOME-3: the unfinished line in English and Spanish', () {
     final en = Strings.wordsFor(UiLanguage.english), es = Strings.wordsFor(UiLanguage.spanish);
-    expect(en.removeUnfinished(1), 'One of them is not finished yet. Unfinished blessings are never sent when a ring is handed over.');
-    expect(en.removeUnfinished(3), startsWith('Three of them are not finished yet.'));
-    expect(es.removeUnfinished(1), 'Una de ellas aún no está terminada. Las bendiciones sin terminar nunca se envían al entregar un anillo.');
-    expect(es.removeUnfinished(2), startsWith('Dos de ellas aún no están terminadas.'));
+    expect(en.removeUnfinished(1, of: 1), 'It is not finished yet. Unfinished blessings are never sent when a ring is handed over.');
+    expect(es.removeUnfinished(1, of: 1), 'Aún no está terminada. Las bendiciones sin terminar nunca se envían al entregar un anillo.');
+    expect(en.removeUnfinished(1, of: 2), 'One of them is not finished yet. Unfinished blessings are never sent when a ring is handed over.');
+    expect(en.removeUnfinished(3, of: 4), startsWith('Three of them are not finished yet.'));
+    expect(es.removeUnfinished(1, of: 2), 'Una de ellas aún no está terminada. Las bendiciones sin terminar nunca se envían al entregar un anillo.');
+    expect(es.removeUnfinished(2, of: 3), startsWith('Dos de ellas aún no están terminadas.'));
+  });
+
+  group('round 3 (review of ffb535f, 2fc9901)', () {
+    testWidgets('1: finished while its words are still to come: never sent with a ring, and named unfinished on removal', (t) async {
+      final h = homeFolder(t);
+      final words = HeldTranscriber();
+      final emma = Person(id: 'emma', name: 'Emma', created: DateTime.utc(2026, 11, 1));
+      await t.runAsync(() => h.store.addPerson(emma));
+      final b = await t.runAsync(() => _pendingDraft(h, 'emma-held', personId: emma.id));
+      await pumpHome(t, h, transcriber: words);
+      await tap(t, 'sky-switch-glass');
+      await tap(t, 'pull-down-${SkyMenu.person(emma.id)}');
+      await tap(t, 'to-review');
+      await tap(t, 'review-done');
+      await tap(t, 'finish-confirm');
+      final rows = (await t.runAsync(() => h.store.list()))!.where((x) => x.personId == emma.id).toList();
+      expect(rows.single.draft, isFalse, reason: 'finished');
+      expect(RingBundle.of(rows, keptBy: 'Dad').records, isEmpty, reason: 'an empty record must not travel while its recording holds the words');
+      await tap(t, 'read-back');
+      await tap(t, 'sky-switch-glass');
+      await tap(t, 'pull-down-${SkyMenu.manage}');
+      await tap(t, 'family-row-${emma.id}');
+      await t.ensureVisible(find.byKey(const Key('person-remove')));
+      await settle(t);
+      await tap(t, 'person-remove');
+      final body = find.descendant(of: find.byKey(const Key('remove-sheet')), matching: find.textContaining('leave'));
+      expect(t.widget<Text>(body.first).data, contains('It is not finished yet.'), reason: 'named as not finished');
+      expect(File(p.join(h.audioDir, b!.audio)).existsSync(), isTrue);
+    });
+
+    testWidgets('2: the iPhone\'s speech failing every time: the next Done erases the kept recording', (t) async {
+      final h = homeFolder(t);
+      final b = await t.runAsync(() => _pendingDraft(h, 'ios-fails'));
+      final file = File(p.join(h.audioDir, b!.audio));
+      await pumpHome(t, h, transcriber: HeldTranscriber());
+      await tap(t, 'to-review');
+      await tap(t, 'review-done');
+      await tap(t, 'finish-confirm');
+      await t.pumpWidget(const SizedBox());
+      final failing = _FailingWords();
+      await pumpHome(t, h, transcriber: failing);
+      expect(failing.asked, greaterThan(0), reason: 'the kept recording is given to the phone again');
+      final row = (await t.runAsync(() => h.store.get(b.id)))!;
+      expect(row.wordsStatus, isNot(WordsStatus.later), reason: 'no longer kept for words that will not come');
+      expect(file.existsSync(), isTrue, reason: 'no words: the recording still stays');
+      await tap(t, 'read');
+      await tap(t, 'read-edit');
+      expect(find.text(Strings.wordsLaterHere), findsNothing, reason: 'never Android\'s download message on the iPhone');
+      await tap(t, 'review-done');
+      await tap(t, 'finish-confirm');
+      expect(file.existsSync(), isFalse, reason: 'Done erases it, as the question said');
+    });
+
+    test('3: words that let a kept recording go clear it in the same write', () async {
+      final dir = Directory.systemTemp.createTempSync('words_write');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final h = Home(dir, SqliteBlessingStore.open(p.join(dir.path, 'blessings.sqlite'), audioDir: p.join(dir.path, 'audio')));
+      Directory(h.audioDir).createSync();
+      final b = await _pendingDraft(h, 'kept', status: WordsStatus.later);
+      b.draft = false;
+      await h.store.update(b);
+      expect(await h.store.writeWords(b.id, words: 'The words.', status: WordsStatus.written), isTrue);
+      final row = (await h.store.get(b.id))!;
+      expect((row.rawText, row.audio, row.wordsStatus), ('The words.', '', WordsStatus.written));
+      expect(File(p.join(h.audioDir, b.audio)).existsSync(), isFalse);
+      await h.store.close();
+    });
+
+    testWidgets('4: a recording the store cannot erase at Done stays, and the page goes on', (t) async {
+      final h = homeFolder(t);
+      final b = await t.runAsync(() async {
+        final b = await _pendingDraft(h, 'no-erase', status: WordsStatus.written);
+        b.rawText = 'Words already here.';
+        await h.store.update(b);
+        final db = sql.sqlite3.open(h.dbPath);
+        db.execute("CREATE TRIGGER no_erase BEFORE UPDATE OF audio ON blessings WHEN NEW.audio = '' BEGIN SELECT RAISE(ABORT, 'full'); END");
+        db.close();
+        return b;
+      });
+      await pumpHome(t, h);
+      await tap(t, 'to-review');
+      await tap(t, 'review-done');
+      await tap(t, 'finish-confirm');
+      expect(t.takeException(), isNull);
+      expect(_stage(t, 'read'), isTrue, reason: 'the reading page, as after any Done');
+      expect(File(p.join(h.audioDir, b!.audio)).existsSync(), isTrue, reason: 'not erased: it stays');
+    });
+
+    testWidgets('5: during a quiet retry, the Finish question says what Finish does', (t) async {
+      final h = homeFolder(t);
+      final words = HeldTranscriber();
+      final b = await t.runAsync(() => _pendingDraft(h, 'retry', status: WordsStatus.unavailable));
+      await pumpHome(t, h, transcriber: words);
+      expect(words.waiting, isNotEmpty, reason: 'tried again quietly at launch');
+      await tap(t, 'to-review');
+      await tap(t, 'review-done');
+      expect(find.text(Strings.finishBodyLater), findsOneWidget, reason: 'the recording is kept while the retry runs');
+      expect(find.text(Strings.finishBody), findsNothing);
+      await tap(t, 'finish-confirm');
+      expect(File(p.join(h.audioDir, b!.audio)).existsSync(), isTrue, reason: 'and it is');
+    });
   });
 
   testWidgets('SHARE-5: a link fetched slowly never takes the recording\'s controls away', (t) async {

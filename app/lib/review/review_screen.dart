@@ -44,6 +44,7 @@ class ReviewLayer extends StatefulWidget {
     required this.onSave,
     required this.onBack,
     required this.onFinish,
+    this.recordingKept,
     this.onChanges,
     this.onOwnership,
     this.people = const [],
@@ -78,6 +79,10 @@ class ReviewLayer extends StatefulWidget {
 
   /// Done (after "Finish", when a recording would be erased): saved, and no longer a draft.
   final VoidCallback onFinish;
+
+  /// Whether Finish keeps the recording now (its words still to come from it), asked as the Finish
+  /// question opens, so it says what Finish will do. Without it, by [words].
+  final bool Function()? recordingKept;
 
   /// The changes screen, for the polish made to the words.
   final VoidCallback? onChanges;
@@ -647,7 +652,7 @@ class ReviewLayerState extends State<ReviewLayer> with WidgetsBindingObserver {
                     const SizedBox(height: 6),
                     // the audio rule: a recording whose words are still to come is kept (recovery.dart),
                     // as is one whose words are being written now (home_screen.dart, _finishReview)
-                    Text(widget.words == WordsState.later || widget.words == WordsState.writing ? Strings.finishBodyLater : Strings.finishBody,
+                    Text(widget.recordingKept?.call() ?? (widget.words == WordsState.later || widget.words == WordsState.writing) ? Strings.finishBodyLater : Strings.finishBody,
                         style: sans(15, 22, p.ink2)),
                     const SizedBox(height: 20),
                     SheetButtons(

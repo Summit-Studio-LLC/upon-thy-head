@@ -697,20 +697,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   ///
   /// False when the blessing was deleted meanwhile, or the store could not take them.
   Future<bool> _takeWords(String id, String words, WordsStatus status) async {
-    final Blessing? after;
     try {
       final before = await _store.get(id);
       if (before == null) return false;
       if (status == WordsStatus.later && before.wordsStatus == WordsStatus.later) return true;
-      await _store.writeWords(id, words: words, status: status);
+      // the words and, when they let it go, the recording, in one write (BlessingStore.writeWords)
+      final gone = await _store.writeWords(id, words: words, status: status);
       for (final b in _copiesOf(id)) {
         if (b.rawText.trim().isEmpty) b.rawText = words;
         if (b.firstText.isEmpty) b.firstText = words;
         b.wordsStatus = status;
-      }
-      after = await _store.get(id);
-      if (after != null && keepsRecording(before) && !after.draft && !keepsRecording(after) && after.rawText.trim().isNotEmpty) {
-        await _eraseAudio(after);
+        if (gone) b.audio = '';
       }
     } on StateError {
       return false;
@@ -718,15 +715,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       debugPrint('words: could not keep them for $id: ${quiet(e)}');
       return false;
     }
-    return after != null;
+    return true;
   }
 
-  /// The phone cannot write the words of [id] here. One finished while they were being written
-  /// (its recording kept for them) is told so ([_takeWords]); a draft waits, as before.
-  Future<void> _cannotWrite(String id) async {
+  /// The phone cannot write the words of [id] here ([status]: `unavailable`, or `failed` when the
+  /// iPhone's speech gave an error). One finished while they were being written (its recording
+  /// kept for them) is told so ([_takeWords]), so Done on its review erases the recording, as for
+  /// any blessing whose words did not come; a draft waits, as before.
+  Future<void> _cannotWrite(String id, [WordsStatus status = WordsStatus.unavailable]) async {
     try {
       final row = await _store.get(id);
-      if (row != null && !row.draft && keepsRecording(row)) await _takeWords(id, '', WordsStatus.unavailable);
+      if (row != null && !row.draft && keepsRecording(row)) await _takeWords(id, '', status);
     } catch (e) {
       debugPrint('words: ${quiet(e)}');
     }
@@ -798,6 +797,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         t = await _transcriber.transcribe(path, SpeechLanguage.fromCode(stored.language));
       } catch (e) {
         if (able && mounted) setState(() => _writing.remove(stored.id));
+        // the iPhone has no download to wait for: an error is the answer, for one finished meanwhile
+        if (!Phone.android) await _cannotWrite(stored.id, WordsStatus.failed);
         return debugPrint('words: later ${stored.id}: ${quiet(e)}');
       }
       if (t.later || t.unavailable) {
@@ -1228,7 +1229,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       WordsStatus.written => WordsState.done,
       WordsStatus.unavailable => WordsState.unavailable,
       WordsStatus.failed => WordsState.failed,
-      WordsStatus.later => WordsState.later,
+      // the iPhone has no download: a recording kept for its words is having them written
+      WordsStatus.later => Phone.android ? WordsState.later : (_audioOf(b) != null && b.rawText.trim().isEmpty ? WordsState.writing : WordsState.failed),
       // still to be written this launch when its audio is here
       WordsStatus.pending => _audioOf(b) != null && b.rawText.trim().isEmpty ? WordsState.writing : WordsState.failed,
     };
@@ -1278,15 +1280,32 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // words still being written from the recording: never both lost if the app closes before they
     // come. The recording is kept for them, as for a recording waiting for the phone to write them,
     // and erased once they are written (_writeWords now, else _writeLaterWords at the next launch).
-    final writing = _wordsOf(b) == WordsState.writing || _sessionWriting.contains(b.id) || _retrying.contains(b.id);
-    if ((b.wordsStatus == WordsStatus.pending || writing) && _audioOf(b) != null) b.wordsStatus = WordsStatus.later;
+    if (_keptAtFinish(b)) b.wordsStatus = WordsStatus.later;
     await _saveReview();
-    if (!keepsRecording(b)) await _eraseAudio(b);
+    try {
+      if (!keepsRecording(b)) await _eraseAudio(b);
+    } catch (e) {
+      // not erased (the store could not take it): the recording stays with the blessing, and Done
+      // on its review erases it then
+      debugPrint('review: could not erase the recording of ${b.id}: ${quiet(e)}');
+    }
     if (!mounted) return;
     if (arriving) return _entryArrives(b);
     if (identical(b, _aside) && _reviewFrom == Stage.home) _readFrom = Stage.home;
     _skyFor(SkyView.read);
     setState(() => _stage = Stage.read);
+  }
+
+  /// Finish keeps [b]'s recording: its words are still to come from it (being written now by its
+  /// session, at launch or by a quiet retry, or waiting for the phone). The Finish question says
+  /// the same ([ReviewLayer.recordingKept]).
+  bool _keptAtFinish(Blessing b) {
+    if (_audioOf(b) == null) return false;
+    return keepsRecording(b) ||
+        b.wordsStatus == WordsStatus.pending ||
+        _wordsOf(b) == WordsState.writing ||
+        _sessionWriting.contains(b.id) ||
+        _retrying.contains(b.id);
   }
 
   // ---- entering a past blessing ----
@@ -2649,6 +2668,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     onSave: _saveReview,
                     onBack: _closeReview,
                     onFinish: _finishReview,
+                    recordingKept: () => _reviewing != null && _keptAtFinish(_reviewing!),
                     onOwnership: (w) => unawaited(_ownershipChanged(w)),
                     onGiven: () => unawaited(_entryGiven()),
                     people: _locked ? const [] : _family.people,
@@ -2790,7 +2810,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           // the removal question: every blessing that leaves with them (the store
                           // removes all of theirs), and those not finished, which never travel with a ring
                           leaving: _editing == null ? 0 : _leavingWith(_editing!.id).length,
-                          unfinished: _editing == null ? 0 : _leavingWith(_editing!.id).where((b) => b.draft).length,
+                          unfinished: _editing == null ? 0 : _leavingWith(_editing!.id).where(unfinished).length,
                           onBack: _closePerson,
                           onSave: (name, born) => unawaited(_savePerson(name, born)),
                           onRemove: _removePerson,
