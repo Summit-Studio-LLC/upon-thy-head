@@ -224,6 +224,9 @@ class ModelStore(private val context: Context, private val changed: (Map<String,
             try {
                 val code = c.responseCode
                 Log.i(TAG, "GET ${c.url.host} → $code from byte $have")
+                // A download cancelled while it waited for this answer, and since started again,
+                // has a newer thread: this one must not touch the piece that one is writing.
+                if (thread !== Thread.currentThread()) throw InterruptedException()
                 if (code == 416) {
                     // The range is past the end of what the server will send. The piece on
                     // disk is still short of the model, so it is not finished: throw it away
@@ -238,6 +241,10 @@ class ModelStore(private val context: Context, private val changed: (Map<String,
                 }
                 val append = when {
                     code == 206 && have > 0 -> true
+                    // the server's file is not the model's size: nothing to gain by fetching it, and
+                    // fetching it again and again would never end
+                    code == 200 && c.contentLengthLong >= 0 && c.contentLengthLong != spec.bytes ->
+                        throw ServerException("HTTP 200 of ${c.contentLengthLong} bytes, not ${spec.bytes}")
                     code == 200 -> { have = 0; false } // the server would not resume: start again
                     code in 500..599 -> throw IOException("server $code")
                     else -> throw ServerException("HTTP $code")
@@ -246,7 +253,7 @@ class ModelStore(private val context: Context, private val changed: (Map<String,
                     c.inputStream.use { inp ->
                         val buf = ByteArray(64 * 1024)
                         while (true) {
-                            if (stopping || Thread.interrupted()) throw InterruptedException()
+                            if (stopping || Thread.interrupted() || thread !== Thread.currentThread()) throw InterruptedException()
                             val n = inp.read(buf)
                             if (n < 0) break
                             out.write(buf, 0, n)

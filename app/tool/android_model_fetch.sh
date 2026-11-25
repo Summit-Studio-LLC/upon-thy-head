@@ -1,18 +1,19 @@
 #!/bin/bash
-# The one-time speech-model download, two defects (SPEECH-7, SPEECH-8), on a 64-byte fixture
-# served for a model the app expects to be 128 bytes (a host whose file is shorter than the model).
+# The one-time speech-model download, two defects (SPEECH-7, SPEECH-8), on a 64-byte fixture.
 # Never the real model: the app still checks the size and SHA-256 in lib/record/words_model.dart,
 # so this file is refused once it arrives. What is checked is the requests, not a finished install.
 #
 #   tool/android_model_fetch.sh [avd]          default Pixel_10_Pro
+#   SHORT=1 tool/android_model_fetch.sh [avd]  the app expects a 128-byte model: a host whose file
+#                                              is shorter than the model
 #
 # Starts tool/model_server.py with --drop-after 32 --refuse-range --log-headers, builds a debug
 # APK pointed at it, boots the emulator with its audio off, taps Download the way
 # tool/android_words.py does, waits 40 seconds, shuts the emulator and the server down, then:
 #   1. no request's User-Agent contains Android, Build/ or Dalvik
 #   2. after a 416 to Range: bytes=32-, the next request has no Range header
-#   3. the short file is not downloaded over and over: at most four requests in all (the cut first
-#      one, the 416, the whole short file, the 416 that stops it)
+#   3. (SHORT=1 instead of 2) the short file is not downloaded over and over: the first answer
+#      already says it is 64 bytes, not 128, and that is the only request
 # Exits non-zero if either fails. The log and the screen, if the tap fails, land in
 # build/android_model_fetch/<avd>/.
 set -uo pipefail
@@ -75,7 +76,7 @@ echo "== serving a 64-byte fixture on 127.0.0.1:$PORT"
 NAME=$(basename "$FIXTURE")
 limit 900 flutter build apk --debug --target-platform android-arm64 \
   --dart-define=WORDS_MODEL_URL=http://10.0.2.2:$PORT/$NAME \
-  --dart-define=WORDS_MODEL_BYTES=128 \
+  --dart-define=WORDS_MODEL_BYTES=$([[ ${SHORT:-0} == 1 ]] && echo 128 || echo 64) \
   >"$OUT/build.log" 2>&1 || { echo "the build failed"; tail -40 "$OUT/build.log"; exit 1; }
 echo "== debug apk built"
 
@@ -178,9 +179,10 @@ fi
 echo "== requests"
 cat "$LOG" 2>/dev/null || true
 
-python3 -I - "$LOG" <<'PY'
+python3 -I - "$LOG" "${SHORT:-0}" <<'PY'
 import re, sys
 path = sys.argv[1]
+short = sys.argv[2] == '1'
 try:
     raw = open(path).read().splitlines()
 except OSError as e:
@@ -238,18 +240,18 @@ if ua_fail:
         print(f'  {item}')
 else:
     print('CHECK 1 PASS (User-Agent)')
+if short:
+    range_fail = [f'{len(requests)} requests in 40 s: the short file was asked for again'] if len(requests) != 1 else []
+    name = 'CHECK 3 (short file)'
+else:
+    name = 'CHECK 2 (416 resume)'
 if range_fail:
-    print('CHECK 2 FAIL (416 resume)')
+    print(f'{name} FAIL')
     for item in range_fail:
         print(f'  {item}')
 else:
-    print('CHECK 2 PASS (416 resume)')
-loop_fail = len(requests) > 4
-if loop_fail:
-    print(f'CHECK 3 FAIL (short file)\n  {len(requests)} requests in 40 s: the short file was asked for again and again')
-else:
-    print(f'CHECK 3 PASS (short file, {len(requests)} requests)')
-sys.exit(1 if ua_fail or range_fail or loop_fail else 0)
+    print(f'{name} PASS')
+sys.exit(1 if ua_fail or range_fail else 0)
 PY
 code=$?
 # A missed tap is a failed run even if the log happened to look fine.
