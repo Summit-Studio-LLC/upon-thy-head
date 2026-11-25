@@ -289,7 +289,7 @@ void main() {
     for (final b in lights) {
       expect(sky.line.first.z, closeTo(b.v.z, 1e-9), reason: 'the line is on another circle of sky from ${b.id}');
     }
-  }, skip: true); // on with its fix in home_screen.dart (_placeDraft)
+  });
 
   group('HOME-10: the review page\'s date sheet, and going back', () {
     void dismiss(WidgetTester t, Finder f) => t.binding.renderViews.first.owner!.semanticsOwner!.performAction(t.getSemantics(f).id, SemanticsAction.dismiss);

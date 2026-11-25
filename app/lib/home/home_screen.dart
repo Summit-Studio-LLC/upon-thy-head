@@ -1042,6 +1042,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // locked: only its own light; nothing of any earlier blessing
     final all = recordingLights(locked: _locked, blessings: _blessings, draft: draft);
     placement.apply(all, now: draft.utc, begins: _locked ? null : _begins);
+    // the new light can be the first, and the ring then lies at its latitude: the line follows
+    _line = _locked ? const [] : placement.line(all);
     _engine.setBlessings(all, focus: all.length - 1);
   }
 
