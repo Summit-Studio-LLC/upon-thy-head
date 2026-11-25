@@ -463,6 +463,18 @@ void main() {
       expect(find.text(Strings.noPasscode), findsOneWidget);
     });
 
+    testWidgets('Android, Spanish: refused notifications read "Desactivadas", on the row and to TalkBack (ES-10)', (t) async {
+      Strings.use(UiLanguage.spanish);
+      addTearDown(() => Strings.use(UiLanguage.english));
+      final row = PermissionRow(PermissionKind.speech, RowStatus.off, name: Strings.notifications, why: Strings.notificationsWhy);
+      await pumpRow(t, row, 1.0);
+      expect(find.text('Desactivadas'), findsOneWidget);
+      expect(row.semantics, endsWith('Desactivadas'));
+      // the others as they were: Ubicación feminine, the microphone masculine
+      expect(const PermissionRow(PermissionKind.location, RowStatus.off).semantics, endsWith('Desactivada'));
+      expect(const PermissionRow(PermissionKind.microphone, RowStatus.off).semantics, endsWith('Desactivado'));
+    });
+
     testWidgets('refused: Off and Settings in place of Allow; allowed: the tick', (t) async {
       await pumpRow(t, const PermissionRow(PermissionKind.microphone, RowStatus.off), 1.0);
       expect(find.text('Off'), findsOneWidget);

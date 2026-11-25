@@ -64,6 +64,19 @@ class Strings {
   /// (a draft keeps the word it was made with when the phone's language changes).
   static bool isUntitled(String title) => UiLanguage.values.any((l) => wordsFor(l).untitled == title);
 
+  /// A whole ring's link keeps its label as written when it was made ("Emma’s ring", "El anillo de
+  /// Emma"); Your links shows it in the phone's language now. A label in neither form is shown as kept.
+  static String ringShown(String stored) {
+    for (final l in UiLanguage.values) {
+      final mark = wordsFor(l).ringOf('\u0000'), at = mark.indexOf('\u0000');
+      final before = mark.substring(0, at), after = mark.substring(at + 1);
+      if (stored.length > before.length + after.length && stored.startsWith(before) && stored.endsWith(after)) {
+        return ringOf(stored.substring(before.length, stored.length - after.length));
+      }
+    }
+    return stored;
+  }
+
   // ---- the current language's words, one line each ----
   static List<String> get months => _w.months;
   static List<String> get days => _w.days;
@@ -301,6 +314,7 @@ class Strings {
   static String get stop => _w.stop;
   static String get stopQ => _w.stopQ;
   static String get stopBody => _w.stopBody;
+  static String get stopRingBody => _w.stopRingBody;
   static String get stopLink => _w.stopLink;
   static String get stopOffline => _w.stopOffline;
   static String get stopFailed => _w.stopFailed;
@@ -324,6 +338,7 @@ class Strings {
   static String get sentTitle => _w.sentTitle;
   static String get sentBody => _w.sentBody;
   static String get sentDeleteNote => _w.sentDeleteNote;
+  static String get sentFileDeleteNote => _w.sentFileDeleteNote;
   static String get passingDeleteBody => _w.passingDeleteBody;
   static String get whoFor => _w.whoFor;
   static String linkSentStops(DateTime sent, DateTime stops, DateTime now) => _w.linkSentStops(sent, stops, now);
@@ -369,7 +384,7 @@ class Strings {
   static String get practiceFailed => _w.practiceFailed;
   static String get sharedWithYou => _w.sharedWithYou;
   static String get faceIdKeepReason => _w.faceIdKeepReason;
-  static String offWord({bool feminine = false}) => _w.offWord(feminine: feminine);
+  static String offWord({bool feminine = false, bool plural = false}) => _w.offWord(feminine: feminine, plural: plural);
   static String allowFor(String name) => _w.allowFor(name);
   static String settingsFor(String name) => _w.settingsFor(name);
   static String stillNeeded({required bool microphone, required bool speech}) => _w.stillNeeded(microphone: microphone, speech: speech);
@@ -640,6 +655,7 @@ extension WordsCatalogue on Words {
         'stop': stop,
         'stopQ': stopQ,
         'stopBody': stopBody,
+        'stopRingBody': stopRingBody,
         'stopLink': stopLink,
         'stopOffline': stopOffline,
         'stopFailed': stopFailed,
@@ -663,6 +679,7 @@ extension WordsCatalogue on Words {
         'sentTitle': sentTitle,
         'sentBody': sentBody,
         'sentDeleteNote': sentDeleteNote,
+        'sentFileDeleteNote': sentFileDeleteNote,
         'passingDeleteBody': passingDeleteBody,
         'whoFor': whoFor,
         'appName': appName,
@@ -1194,6 +1211,8 @@ class Words {
   String get stop => 'Stop';
   String get stopQ => 'Stop this link?';
   String get stopBody => 'It will no longer open, and the locked copy is erased. Anyone who kept the blessing still has it.';
+  /// Stopping a whole ring's link: it held many blessings.
+  String get stopRingBody => 'It will no longer open, and the locked copy is erased. Anyone who saved blessings from this link still has them.';
   String get stopLink => 'Stop link';
   String get stopOffline => 'No internet, so the link was not stopped. It still works.';
   String get stopFailed => 'The link could not be stopped just now. Try again later.';
@@ -1217,6 +1236,8 @@ class Words {
   String get sentTitle => 'Sent';
   String get sentBody => 'Keep a copy on this phone, or delete it now?';
   String get sentDeleteNote => 'Its link keeps working until it stops.';
+  /// Sent only as a file: there is no link, and the file sent is the other person's to keep.
+  String get sentFileDeleteNote => 'Deleting this copy does not remove the shared file.';
   String get passingDeleteBody => 'It is removed from this phone. A link already sent keeps working until it stops.';
   String get whoFor => 'Whose blessing';
   String linkSentStops(DateTime sent, DateTime stops, DateTime now) => '${_sameDay(sent, now) ? 'Sent today' : 'Sent ${months[sent.month - 1]} ${sent.day}'} · stops ${months[stops.month - 1]} ${stops.day}';
@@ -1265,7 +1286,8 @@ class Words {
   String get practiceFailed => 'The words could not be written this time.';
   String get sharedWithYou => 'A blessing has been shared with you.';
   String get faceIdKeepReason => 'Keep your blessings locked';
-  String offWord({bool feminine = false}) => 'Off';
+  /// [feminine] and [plural] agree with the row's name in Spanish (Ubicación, Notificaciones).
+  String offWord({bool feminine = false, bool plural = false}) => 'Off';
   String allowFor(String name) => 'Allow ${_lowerName(name)}';
   String settingsFor(String name) => 'Open Settings to allow ${_lowerName(name)}';
   String stillNeeded({required bool microphone, required bool speech}) => microphone && speech
@@ -1314,7 +1336,7 @@ class Words {
   String get modelServer => 'The download could not be found. Try again later.';
   String get tryAgain => 'Try again';
   /// While Android writes the words, piece by piece.
-  String piecesWritten(int done, int total) => '$done of $total parts written';
+  String piecesWritten(int done, int total) => total == 1 ? '$done of 1 part written' : '$done of $total parts written';
   String get writingQuiet => 'Writing goes on while the app is open. If you leave, it carries on from here next time.';
   String carriedOn(int piece) => 'Carried on from part $piece, where it stopped.';
   /// The review page, above words written on an Android phone.
@@ -2025,6 +2047,8 @@ class _Spanish implements Words {
   @override
   String get stopBody => 'Ya no se abrirá y se borra la copia cerrada. Quien ya guardó la bendición la conserva.';
   @override
+  String get stopRingBody => 'Ya no se abrirá y se borra la copia cerrada. Quien ya guardó bendiciones de este enlace las conserva.';
+  @override
   String get stopLink => 'Detener';
   @override
   String get stopOffline => 'Sin internet no se detuvo el enlace. Todavía funciona.';
@@ -2070,6 +2094,8 @@ class _Spanish implements Words {
   String get sentBody => '¿Guardar una copia en este teléfono o eliminarla ahora?';
   @override
   String get sentDeleteNote => 'Su enlace sigue funcionando hasta que se detenga.';
+  @override
+  String get sentFileDeleteNote => 'Eliminar esta copia no borra el archivo compartido.';
   @override
   String get passingDeleteBody => 'Se quita de este teléfono. Un enlace ya enviado sigue funcionando hasta que se detenga.';
   @override
@@ -2165,7 +2191,7 @@ class _Spanish implements Words {
   @override
   String get faceIdKeepReason => 'Mantener tus bendiciones bloqueadas';
   @override
-  String offWord({bool feminine = false}) => feminine ? 'Desactivada' : 'Desactivado';
+  String offWord({bool feminine = false, bool plural = false}) => '${feminine ? 'Desactivada' : 'Desactivado'}${plural ? 's' : ''}';
   @override
   String allowFor(String name) => 'Permitir ${_lowerName(name)}';
   @override
@@ -2239,7 +2265,7 @@ class _Spanish implements Words {
   @override
   String get tryAgain => 'Volver a intentar';
   @override
-  String piecesWritten(int done, int total) => '$done de $total partes escritas';
+  String piecesWritten(int done, int total) => total == 1 ? '$done de 1 parte escrita' : '$done de $total partes escritas';
   @override
   String get writingQuiet => 'Se sigue escribiendo mientras la app está abierta. Si sales, continúa desde aquí la próxima vez.';
   @override
@@ -2376,7 +2402,15 @@ class _Spanish implements Words {
   @override
   String keptForYouBy(List<String> names) => 'Guardadas para ti por ${_and(names)}';
   @override
-  String _and(List<String> n) => n.length <= 1 ? n.join() : '${n.take(n.length - 1).join(', ')} y ${n.last}';
+  String _and(List<String> n) => n.length <= 1 ? n.join() : '${n.take(n.length - 1).join(', ')} ${_eBefore(n.last) ? 'e' : 'y'} ${n.last}';
+
+  /// "y" is "e" before a word that begins with the sound of i ("Ana e Isabel", "Ana e Hilda"), but
+  /// not where that i glides into the next vowel ("Ana y Hiedra", "Ana y Ian") or is a Y ("y Yolanda").
+  static bool _eBefore(String name) {
+    final w = name.trim().toLowerCase();
+    if (RegExp(r'^h?í').hasMatch(w)) return true;
+    return RegExp(r'^h?i').hasMatch(w) && !RegExp(r'^h?i[aeouáéóú]').hasMatch(w);
+  }
   @override
   String keptByLine(String name) => 'Guardada por $name';
 }

@@ -502,7 +502,7 @@ class _RowControl extends StatelessWidget {
   /// Nothing to show: the row's line says it all (info).
   bool get _none => row.status == RowStatus.info;
   bool get _off => row.status == RowStatus.off;
-  String get _offWord => Strings.offWord(feminine: row.kind == PermissionKind.location);
+  String get _offWord => row.offWord;
 
   /// The room a row keeps for its control at this text size, the same in every state: the Allow
   /// button's (the tick and the asking dot are smaller). Nothing for an info row. "Off" and Settings

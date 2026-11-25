@@ -151,6 +151,47 @@ void main() {
       }
     });
 
+    test('one part written is singular (ES-11)', () {
+      expect(en.piecesWritten(0, 1), '0 of 1 part written');
+      expect(es.piecesWritten(0, 1), '0 de 1 parte escrita');
+      expect(es.piecesWritten(1, 1), '1 de 1 parte escrita');
+      expect(en.piecesWritten(3, 12), '3 of 12 parts written');
+      expect(es.piecesWritten(1, 12), '1 de 12 partes escritas');
+    });
+
+    test('Off agrees with the row it is in (ES-10)', () {
+      expect(es.offWord(), 'Desactivado');
+      expect(es.offWord(feminine: true), 'Desactivada');
+      expect(es.offWord(feminine: true, plural: true), 'Desactivadas');
+      expect(en.offWord(feminine: true, plural: true), 'Off');
+    });
+
+    test('"y" is "e" before the sound of i, in every list of names (ES-13)', () {
+      expect(es.keptForYouBy(['Ana', 'Isabel']), 'Guardadas para ti por Ana e Isabel');
+      expect(es.keptForYouBy(['Ana', 'Hilda']), 'Guardadas para ti por Ana e Hilda');
+      expect(es.keptForYouBy(['Ana', 'Íñigo']), 'Guardadas para ti por Ana e Íñigo');
+      expect(es.keptForYouBy(['Papá', 'Mamá', 'Irene']), 'Guardadas para ti por Papá, Mamá e Irene');
+      // the i glides into the next vowel, or is a Y: "y" stays
+      expect(es.keptForYouBy(['Ana', 'Hiedra']), 'Guardadas para ti por Ana y Hiedra');
+      expect(es.keptForYouBy(['Ana', 'Ian']), 'Guardadas para ti por Ana y Ian');
+      expect(es.keptForYouBy(['Ana', 'Yolanda']), 'Guardadas para ti por Ana y Yolanda');
+      expect(es.keptForYouBy(['Isabel', 'Ana']), 'Guardadas para ti por Isabel y Ana');
+      expect(es.keptForYouBy(['Isabel']), 'Guardadas para ti por Isabel');
+      expect(en.keptForYouBy(['Ana', 'Isabel']), 'Kept for you by Ana and Isabel');
+    });
+
+    test("a ring link's label is read back in either language (ES-6)", () {
+      Strings.use(UiLanguage.spanish);
+      expect(Strings.ringShown('Emma’s ring'), 'El anillo de Emma');
+      expect(Strings.ringShown('El anillo de Ana'), 'El anillo de Ana');
+      Strings.use(UiLanguage.english);
+      expect(Strings.ringShown('El anillo de Ana'), 'Ana’s ring');
+      expect(Strings.ringShown('Emma’s ring'), 'Emma’s ring');
+      // a label in neither form, or a bare part of one, is kept as it is
+      expect(Strings.ringShown('Grandpa'), 'Grandpa');
+      expect(Strings.ringShown('’s ring'), '’s ring');
+    });
+
     test('English is exactly as it was', () {
       expect(en.longDate(DateTime(2026, 3, 3)), 'Tuesday, March 3, 2026');
       expect(en.shortDate(DateTime(2026, 3, 3)), 'Mar 3, 2026');

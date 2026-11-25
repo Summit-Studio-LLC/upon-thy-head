@@ -151,6 +151,12 @@ class PermissionRow {
 
   bool get required => isRequired(kind);
 
+  /// "Off", which in Spanish agrees with the row's name: Ubicación, and Android's Notificaciones.
+  String get offWord {
+    final notifications = name == Strings.notifications;
+    return Strings.offWord(feminine: kind == PermissionKind.location || notifications, plural: notifications);
+  }
+
   /// The line under the name now. Refused location says which sky is used instead.
   String get line => switch (status) {
         RowStatus.off when kind == PermissionKind.location => Strings.locationOff,
@@ -166,7 +172,7 @@ class PermissionRow {
       RowStatus.waiting => Strings.notAnswered,
       RowStatus.asking => Strings.askingNow,
       RowStatus.allowed => Strings.allowed,
-      RowStatus.off => Strings.offWord(feminine: kind == PermissionKind.location),
+      RowStatus.off => offWord,
       RowStatus.info => null,
     };
     String bare(String x) => x.endsWith('.') ? x.substring(0, x.length - 1) : x;
