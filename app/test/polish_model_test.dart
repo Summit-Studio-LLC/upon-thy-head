@@ -180,6 +180,31 @@ void main() {
       expect(r, s);
     });
 
+    test('two homophone mends in one piece both pass', () {
+      const s = 'I know your going to find you\'re path in the years ahead.';
+      expect(applied(s, check(s, 'I know you\'re going to find your path in the years ahead.')),
+          'I know you\'re going to find your path in the years ahead.');
+      const t = 'that their will be peace in there home';
+      expect(applied(t, check(t, 'that there will be peace in their home')), 'that there will be peace in their home');
+    });
+
+    test('a refused change elsewhere does not block a good mend', () {
+      const s = 'The Lord will heel you, and heal will come to your home.';
+      final r = applied(s, check(s, 'The Lord will heal you, and help will come to your home.'));
+      expect(r, contains('will heal you'));
+      expect(r, contains('and heal will come'));
+    });
+
+    test('numbers in the plural and Spanish hundreds are numbers', () {
+      for (final (s, m) in [
+        ('When you reach your forties you will know.', 'When you reach your fifties you will know.'),
+        ('In your sixties you will serve.', 'In your fifties you will serve.'),
+        ('Durante seiscientos días.', 'Durante setecientos días.'),
+      ]) {
+        expect(applied(s, check(s, m, lang: s.startsWith('Durante') ? 'es' : 'en')), s, reason: m);
+      }
+    });
+
     test('a phrase for a phrase', () {
       const s = 'and I say these things in the name of Jesus Christ amen';
       final r = applied(s, check(s, 'And I say these words in the holy name of Jesus Christ. Amen.'));

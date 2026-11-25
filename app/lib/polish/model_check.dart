@@ -41,12 +41,17 @@ class ModelCheck {
     final pair = List<int>.filled(a.length, -1);
     // Spoken words this answer replaces. A new word that is one of them was
     // moved, not misheard: "light" and "sight" swapped is two such moves, and
-    // each one looks like a single mishearing when judged on its own.
+    // each one looks like a single mishearing when judged on its own. Only a
+    // replacement that would pass on its own counts (a refused one elsewhere
+    // must not block a good mend), and never words that sound the same:
+    // "your" and "you're" mended both ways round in one piece is two mends.
     final replaced = <String>{};
     for (final o in ops) {
       if (o.kind != _Op.swap) continue;
       final from = _fold(a[o.i].text), to = _fold(b[o.j].text);
-      if (from != to) replaced.add(from);
+      if (from == to || homophones[lang]!.any((set) => set.contains(from) && set.contains(to))) continue;
+      final before = o.i == 0 ? null : spoken.substring(a[o.i - 1].end, a[o.i].start);
+      if (_swapOk(a[o.i].text, b[o.j].text, lang, nameSet, before)) replaced.add(from);
     }
     for (var k = 0; k < ops.length; k++) {
       final o = ops[k];
@@ -266,6 +271,10 @@ class ModelCheck {
   static bool _ordinal(String w) {
     if (w.endsWith('ieth') && w.length > 4 && numberWords.contains('${w.substring(0, w.length - 4)}y')) return true;
     if (w.endsWith('th') && w.length > 2 && numberWords.contains(w.substring(0, w.length - 2))) return true;
+    // the tens and the rest in the plural: "forties" (forty), "hundreds", "millones"
+    if (w.endsWith('ies') && w.length > 3 && numberWords.contains('${w.substring(0, w.length - 3)}y')) return true;
+    if (w.endsWith('es') && w.length > 2 && numberWords.contains(w.substring(0, w.length - 2))) return true;
+    if (w.endsWith('s') && w.length > 1 && numberWords.contains(w.substring(0, w.length - 1))) return true;
     return false;
   }
 
@@ -429,7 +438,14 @@ class ModelCheck {
     'doce', 'trece', 'catorce', 'quince', 'dieciseis', 'diecisiete', 'dieciocho', 'diecinueve', 'veinte', //
     'treinta', 'cuarenta', 'cincuenta', 'sesenta', 'setenta', 'ochenta', 'noventa', 'cien', 'ciento', 'mil', //
     'millon', 'primero', 'primera', 'segundo', 'segunda', 'tercero', 'tercera', 'cuarto', 'cuarta', 'quinto', 'quinta', //
-    'sexto', 'sexta', 'septimo', 'septima', 'octavo', 'octava', 'noveno', 'novena', 'decimo', 'decima',
+    'sexto', 'sexta', 'septimo', 'septima', 'octavo', 'octava', 'noveno', 'novena', 'decimo', 'decima', //
+    'undecimo', 'undecima', 'duodecimo', 'duodecima', 'vigesimo', 'vigesima', 'trigesimo', 'trigesima', //
+    'centesimo', 'centesima', 'milesimo', 'milesima', //
+    'veintiuno', 'veintiuna', 'veintidos', 'veintitres', 'veinticuatro', 'veinticinco', 'veintiseis', //
+    'veintisiete', 'veintiocho', 'veintinueve', 'doscientos', 'doscientas', 'trescientos', 'trescientas', //
+    'cuatrocientos', 'cuatrocientas', 'quinientos', 'quinientas', 'seiscientos', 'seiscientas', //
+    'setecientos', 'setecientas', 'ochocientos', 'ochocientas', 'novecientos', 'novecientas', //
+    'billion', 'trillion', 'billon', 'billones', 'dozen', 'docena',
   };
 }
 
