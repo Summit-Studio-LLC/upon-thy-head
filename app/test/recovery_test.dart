@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:upon_thy_head/data/blessing.dart';
 import 'package:upon_thy_head/data/store.dart';
+import 'package:upon_thy_head/people/person.dart';
 import 'package:upon_thy_head/record/recovery.dart';
 import 'package:upon_thy_head/record/session.dart';
 import 'package:upon_thy_head/record/transcriber.dart';
@@ -199,6 +200,23 @@ void main() {
     expect(b.audio, '${draft.id}.m4a');
     expect(b.rawText, 'Typed by hand while the recording waited.');
     expect(b.wordsStatus, WordsStatus.failed, reason: 'not marked as words still to come over what was typed');
+  });
+
+  test('parts not joined at Amen, then the family member removed: nothing comes back, nothing is left', () async {
+    await store.addPerson(Person(id: 'emma', name: 'Emma'));
+    final session = RecordSession(recorder: JoinFailsRecorder(), audioDir: audio);
+    await session.checkPermissions();
+    final draft = session.draft = draftBlessing(began, place: const Place(40.77, -111.89), personId: 'emma');
+    await session.begin();
+    await session.finish();
+    draft.audio = '';
+    await store.create(draft);
+    await session.stored();
+    await store.removePerson('emma');
+    expect(files(), isEmpty);
+    final r = await recovery().run();
+    expect(r.recovered, isEmpty, reason: 'never rebuilt on the owner\'s ring');
+    expect(await store.count(), 0);
   });
 
   test('parts not joined at Amen, and still not joinable: kept with their note for the next launch', () async {

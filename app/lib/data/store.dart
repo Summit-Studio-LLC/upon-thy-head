@@ -461,28 +461,42 @@ class SqliteBlessingStore implements BlessingStore {
   Future<void> removePerson(String id) async {
     // never the person's own ring, whatever is asked
     if (id.isEmpty) return;
-    final audio = [for (final r in _db.select('SELECT audio FROM blessings WHERE person_id = ?', [id])) r['audio'] as String];
+    final rows = _db.select('SELECT id, audio FROM blessings WHERE person_id = ?', [id]);
+    for (final r in rows) {
+      await _deleteNote(r['id'] as String);
+    }
     _tx(_db, () {
       _db.execute('DELETE FROM blessings WHERE person_id = ?', [id]);
       _db.execute('DELETE FROM people WHERE id = ?', [id]);
     });
-    for (final a in audio) {
-      await _deleteFile(a);
+    for (final r in rows) {
+      await _deleteFile(r['audio'] as String);
+      await _deleteParts(r['id'] as String);
     }
   }
 
   @override
   Future<void> delete(String id) async {
     final rows = _db.select('SELECT audio FROM blessings WHERE id = ?', [id]);
+    await _deleteNote(id);
     _db.execute('DELETE FROM blessings WHERE id = ?', [id]);
     if (rows.isNotEmpty) await _deleteFile(rows.first['audio'] as String);
-    // a draft saved at Amen while its parts could not be joined still has them and its recording
-    // note beside them (record/recovery.dart): gone with it, so it is never rebuilt
+    await _deleteParts(id);
+  }
+
+  /// A draft saved at Amen while its parts could not be joined still has them, and its recording
+  /// note, beside it (record/recovery.dart). The note goes before the blessing does, so a close in
+  /// between can never rebuild a blessing that was deleted; its parts go after.
+  Future<void> _deleteNote(String id) => _deleteLeft(id, (n) => n.contains('.recording.json'));
+
+  Future<void> _deleteParts(String id) => _deleteLeft(id, (n) => n.endsWith('.aac'));
+
+  Future<void> _deleteLeft(String id, bool Function(String name) which) async {
     final dir = audioDir == null ? null : Directory(audioDir!);
     if (dir == null || !dir.existsSync()) return;
     for (final e in dir.listSync()) {
       final n = p.basename(e.path);
-      if (e is File && n.startsWith('$id.') && (n.endsWith('.aac') || n.contains('.recording.json'))) {
+      if (e is File && n.startsWith('$id.') && which(n)) {
         try {
           await e.delete();
         } on FileSystemException catch (_) {}
