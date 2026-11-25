@@ -1637,7 +1637,7 @@ class _Spanish implements Words {
   @override
   String get nothingRecorded => 'No se graba nada hasta que lo presiones.';
   @override
-  String get couldNotStart => 'No se pudo encender el micrófono, así que no se grabó nada. Inténtalo de nuevo en un momento.';
+  String get couldNotStart => 'No se pudo activar el micrófono, así que no se grabó nada. Inténtalo de nuevo en un momento.';
   @override
   String get listening => 'Escuchando';
   @override
