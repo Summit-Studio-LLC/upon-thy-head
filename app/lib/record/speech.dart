@@ -71,7 +71,8 @@ class NativeSpeech implements Recorder, Transcriber, AudioJoiner {
   Future<String?> join(String audioDir, String id) async {
     final m = await _channel.invokeMethod<Map<Object?, Object?>>('recover', {'path': '$audioDir/$id.m4a'});
     if (m == null) return null;
-    debugPrint('recovery: joined $id, ${(m['seconds'] as num).toStringAsFixed(1)} s');
+    // a release build's log says nothing of a recording: not its id, not its length (AGENTS.md rule 2)
+    if (kDebugMode) debugPrint('recovery: joined $id, ${(m['seconds'] as num).toStringAsFixed(1)} s');
     return (m['path'] as String).split('/').last;
   }
 
@@ -99,10 +100,12 @@ class NativeSpeech implements Recorder, Transcriber, AudioJoiner {
           debugPrint('TRACE $l');
         }
       }
-      debugPrint('speech: ${m!['engine']} ${m['locale']} in ${m['ms']} ms');
-      return Transcript(text: m['text'] as String, engine: m['engine'] as String, locale: m['locale'] as String);
+      // how long it took says how long the blessing was: debug builds only
+      if (kDebugMode) debugPrint('speech: ${m!['engine']} ${m['locale']} in ${m['ms']} ms');
+      return Transcript(text: m!['text'] as String, engine: m['engine'] as String, locale: m['locale'] as String);
     } on PlatformException catch (e) {
-      debugPrint('speech: ${e.code} ${e.message}');
+      // the message can name the recording's file; a release build logs the kind only
+      debugPrint(kDebugMode ? 'speech: ${e.code} ${e.message}' : 'speech: ${e.code}');
       if (e.code == 'unavailable') return const Transcript.unavailable();
       rethrow;
     }

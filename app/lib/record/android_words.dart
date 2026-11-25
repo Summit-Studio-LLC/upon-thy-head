@@ -359,11 +359,12 @@ class AndroidWords implements Transcriber {
         }
       }
     } catch (e) {
-      debugPrint('words: could not read its place: $e');
+      // the error names the recording's file; a release build logs its kind only (AGENTS.md rule 2)
+      debugPrint(kDebugMode ? 'words: could not read its place: $e' : 'words: could not read its place (${e.runtimeType})');
       pieces.clear();
     }
     final resumed = pieces.length;
-    if (resumed > 0) debugPrint('words: ${p.basename(path)} carries on from piece ${resumed + 1} of ${prep.stretches.length}');
+    if (kDebugMode && resumed > 0) debugPrint('words: ${p.basename(path)} carries on from piece ${resumed + 1} of ${prep.stretches.length}');
     final reads = WordsRules.padded(prep.stretches, prep.seconds);
     void show() => progress.value = {
           ...progress.value,
@@ -400,8 +401,11 @@ class AndroidWords implements Transcriber {
     try {
       if (place.existsSync()) await place.delete();
     } catch (_) {}
-    debugPrint('words: wrote ${p.basename(path)}: ${prep.seconds.toStringAsFixed(1)} s, ${pieces.length} pieces '
-        '(${resumed > 0 ? 'carried on from ${resumed + 1}, ' : ''}$retried read again, $marked left out) in ${sw.elapsedMilliseconds} ms');
+    // the file name is the blessing's id, and the seconds its length: debug builds only
+    if (kDebugMode) {
+      debugPrint('words: wrote ${p.basename(path)}: ${prep.seconds.toStringAsFixed(1)} s, ${pieces.length} pieces '
+          '(${resumed > 0 ? 'carried on from ${resumed + 1}, ' : ''}$retried read again, $marked left out) in ${sw.elapsedMilliseconds} ms');
+    }
     // tests compare the final words of an interrupted writing with an uninterrupted one
     if (kDebugMode) {
       debugPrint('words: text ${p.basename(path)} ${jsonEncode(text)}');
@@ -425,7 +429,7 @@ class AndroidWords implements Transcriber {
       );
       await tmp.rename(place.path);
     } catch (e) {
-      debugPrint('words: could not keep its place: $e');
+      debugPrint(kDebugMode ? 'words: could not keep its place: $e' : 'words: could not keep its place (${e.runtimeType})');
     }
   }
 
@@ -440,7 +444,7 @@ class AndroidWords implements Transcriber {
         if (!audioNames.contains(audio)) f.deleteSync();
       }
     } catch (e) {
-      debugPrint('words: tidy: $e');
+      debugPrint(kDebugMode ? 'words: tidy: $e' : 'words: tidy (${e.runtimeType})');
     }
   }
 }
