@@ -151,9 +151,10 @@ class PermissionRow {
 
   bool get required => isRequired(kind);
 
-  /// "Off", which in Spanish agrees with the row's name: Ubicación, and Android's Notificaciones.
+  /// "Off", which in Spanish agrees with the row's name: Ubicación, and Android's Notificaciones
+  /// (on Android the speech row is the notifications row, whatever language it was named in).
   String get offWord {
-    final notifications = name == Strings.notifications;
+    final notifications = kind == PermissionKind.speech && NotYet.android;
     return Strings.offWord(feminine: kind == PermissionKind.location || notifications, plural: notifications);
   }
 

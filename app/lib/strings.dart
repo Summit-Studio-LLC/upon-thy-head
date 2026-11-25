@@ -65,16 +65,18 @@ class Strings {
   static bool isUntitled(String title) => UiLanguage.values.any((l) => wordsFor(l).untitled == title);
 
   /// A whole ring's link keeps its label as written when it was made ("Emma’s ring", "El anillo de
-  /// Emma"); Your links shows it in the phone's language now. A label in neither form is shown as kept.
+  /// Emma"); Your links shows it in the phone's language now. A label in neither form, or one that
+  /// reads as either ("El anillo de Emma’s ring"), is shown as kept.
   static String ringShown(String stored) {
+    final names = <String>[];
     for (final l in UiLanguage.values) {
       final mark = wordsFor(l).ringOf('\u0000'), at = mark.indexOf('\u0000');
       final before = mark.substring(0, at), after = mark.substring(at + 1);
       if (stored.length > before.length + after.length && stored.startsWith(before) && stored.endsWith(after)) {
-        return ringOf(stored.substring(before.length, stored.length - after.length));
+        names.add(stored.substring(before.length, stored.length - after.length));
       }
     }
-    return stored;
+    return names.length == 1 ? ringOf(names.single) : stored;
   }
 
   // ---- the current language's words, one line each ----
@@ -2424,7 +2426,8 @@ class _Spanish implements Words {
   /// "y" is "e" before a word that begins with the sound of i ("Ana e Isabel", "Ana e Hilda"), but
   /// not where that i glides into the next vowel ("Ana y Hiedra", "Ana y Ian") or is a Y ("y Yolanda").
   static bool _eBefore(String name) {
-    final w = name.trim().toLowerCase();
+    // what is said first: past any opening quotation mark or bracket ("«Isabel»")
+    final w = name.trim().toLowerCase().replaceFirst(RegExp(r'^[^\p{L}]+', unicode: true), '');
     if (RegExp(r'^h?í').hasMatch(w)) return true;
     return RegExp(r'^h?i').hasMatch(w) && !RegExp(r'^h?i[aeouáéóú]').hasMatch(w);
   }

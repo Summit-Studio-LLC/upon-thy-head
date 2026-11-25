@@ -177,6 +177,8 @@ void main() {
       expect(es.keptForYouBy(['Ana', 'Yolanda']), 'Guardadas para ti por Ana y Yolanda');
       expect(es.keptForYouBy(['Isabel', 'Ana']), 'Guardadas para ti por Isabel y Ana');
       expect(es.keptForYouBy(['Isabel']), 'Guardadas para ti por Isabel');
+      expect(es.keptForYouBy(['Ana', '«Isabel»']), 'Guardadas para ti por Ana e «Isabel»');
+      expect(es.keptForYouBy(['Ana', '"Hilda"']), 'Guardadas para ti por Ana e "Hilda"');
       expect(en.keptForYouBy(['Ana', 'Isabel']), 'Kept for you by Ana and Isabel');
     });
 
@@ -190,6 +192,10 @@ void main() {
       // a label in neither form, or a bare part of one, is kept as it is
       expect(Strings.ringShown('Grandpa'), 'Grandpa');
       expect(Strings.ringShown('’s ring'), '’s ring');
+      // someone named "Emma’s ring": the label reads as either language's, so it is kept
+      expect(Strings.ringShown('El anillo de Emma’s ring'), 'El anillo de Emma’s ring');
+      Strings.use(UiLanguage.spanish);
+      expect(Strings.ringShown('El anillo de Emma’s ring'), 'El anillo de Emma’s ring');
     });
 
     test('English is exactly as it was', () {
