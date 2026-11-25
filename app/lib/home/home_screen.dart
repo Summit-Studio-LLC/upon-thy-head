@@ -803,10 +803,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   /// "Review now" on the sheet: the oldest recovered blessing's review page.
   Future<void> _reviewRecovered() async {
-    if (!_recoveredSheet) return;
+    if (!_recoveredSheet || _recovered.isEmpty || _stage != Stage.home) return;
+    // it is on the ring it was recorded for, which need not be the one showing (one recorded while
+    // locked is the person's own); the sheet goes only once there is a page to open
+    final id = _recovered.first.id;
+    final ring = _family.known(_recovered.first.personId);
+    if (!_family.on(ring).any((b) => b.id == id)) return;
     setState(() => _recoveredSheet = false);
-    final i = _recovered.isEmpty ? -1 : _blessings.indexWhere((b) => b.id == _recovered.first.id);
-    if (i < 0 || _stage != Stage.home) return;
+    if (ring != _ring) _setRing(ring);
+    final i = _blessings.indexWhere((b) => b.id == id);
     _engine.setFocus(i);
     _showNow();
     await _openReview(_blessings[i], from: Stage.home);
@@ -2793,7 +2798,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   listenable: _session,
                   builder: (context, _) => AfterLayer(
                     palette: p,
-                    blessing: _session.draft,
+                    // locked: nothing of the blessing, not even its day and time (rule 5)
+                    blessing: _locked ? null : _session.draft,
                     words: _wordsOf(_session.draft) ?? _session.wordsState,
                     heard: _session.words.trim().isNotEmpty || (_session.draft?.rawText.trim().isNotEmpty ?? false),
                     audioPath: _session.audioPath,
