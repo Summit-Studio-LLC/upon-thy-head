@@ -1,0 +1,304 @@
+// Home, the family menu and the sky: the defect sweep's reproductions (2026-11-25), each driven
+// through the real home screen over a real SQLite store in a temporary folder.
+//
+//   flutter test test/home_family_test.dart
+
+import 'dart:io';
+
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart' as m;
+import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:upon_thy_head/data/blessing.dart';
+import 'package:upon_thy_head/data/store.dart';
+import 'package:upon_thy_head/home/home_screen.dart';
+import 'package:upon_thy_head/lock/lock.dart';
+import 'package:upon_thy_head/people/person.dart';
+import 'package:upon_thy_head/record/transcriber.dart';
+import 'package:upon_thy_head/share/blessing_file.dart';
+import 'package:upon_thy_head/share/share.dart';
+import 'package:upon_thy_head/strings.dart';
+import 'package:upon_thy_head/theme.dart';
+
+/// A phone with Face ID that refuses every face, and whose return to the front the test calls.
+class RefusingLock implements LockApi {
+  Future<void> Function(Duration away, bool background)? active;
+  int asked = 0;
+  @override
+  Future<LockMethod> method() async => LockMethod.faceId;
+  @override
+  Future<bool> authenticate(String reason) async {
+    asked++;
+    return answer;
+  }
+
+  bool answer = false;
+  @override
+  Future<void> cover(bool on) async {}
+  @override
+  Future<String> version() async => '';
+  @override
+  set onActive(Future<void> Function(Duration away, bool background)? f) => active = f;
+}
+
+/// The share sheet, with [waiting] already queued when the app starts (a blessing file that opened it).
+class QueuedShare implements ShareApi {
+  QueuedShare([this.waiting = const []]);
+  final List<IncomingFile> waiting;
+  @override
+  Future<void> text(String text, String subject) async {}
+  @override
+  Future<void> pdf(Map<String, Object> pdf) async {}
+  @override
+  Future<bool> file(String fileName, Uint8List bytes, String title) async => false;
+  @override
+  Future<bool> link(String url, String title) async => false;
+  @override
+  Future<List<IncomingFile>> receiving(void Function(IncomingFile) onIncoming) async => waiting;
+  @override
+  Future<void> dismiss() async {}
+  @override
+  Future<void> clean() async {}
+}
+
+class Folder {
+  Folder(this.dir, this.store);
+  final Directory dir;
+  final SqliteBlessingStore store;
+}
+
+/// A temporary folder, its store and the support folder answering to it. Closed and removed at the end.
+Folder folder(WidgetTester t) {
+  final dir = Directory.systemTemp.createTempSync('home_family');
+  Directory(p.join(dir.path, 'audio')).createSync();
+  final store = SqliteBlessingStore.open(p.join(dir.path, 'blessings.sqlite'), audioDir: p.join(dir.path, 'audio'));
+  t.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), (_) async => dir.path);
+  addTearDown(() {
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null);
+    try {
+      store.close();
+    } catch (_) {}
+    dir.deleteSync(recursive: true);
+  });
+  return Folder(dir, store);
+}
+
+/// Frames and real time for the store's and the files' own futures.
+Future<void> settle(WidgetTester t, {int frames = 40}) async {
+  for (var i = 0; i < frames; i++) {
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+    await t.pump(const Duration(milliseconds: 50));
+  }
+}
+
+Future<void> pumpHome(WidgetTester t, Folder f, {required AppLock lock, ShareApi? share, bool firstRun = false}) async {
+  HomeScreen.debugSkipFirstRun = !firstRun;
+  addTearDown(() => HomeScreen.debugSkipFirstRun = false);
+  t.view.physicalSize = const Size(402, 874) * 3;
+  t.view.devicePixelRatio = 3;
+  addTearDown(t.view.reset);
+  await t.runAsync(() async {
+    await t.pumpWidget(MediaQuery(
+      data: const MediaQueryData(size: Size(402, 874), devicePixelRatio: 3),
+      child: CupertinoApp(
+        localizationsDelegates: const [m.DefaultMaterialLocalizations.delegate, DefaultCupertinoLocalizations.delegate, DefaultWidgetsLocalizations.delegate],
+        home: HomeScreen(
+          palette: Palette.lamplight,
+          store: f.store,
+          lock: lock,
+          share: share,
+          recorder: SilentRecorder(),
+          transcriber: const SilentTranscriber(),
+        ),
+      ),
+    ));
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+  });
+  await settle(t);
+}
+
+Future<void> tap(WidgetTester t, String key) async {
+  final f = find.byKey(Key(key));
+  expect(f, findsWidgets, reason: 'no $key on screen');
+  await t.tap(f.first, warnIfMissed: false);
+  await settle(t);
+}
+
+/// Any semantics node on screen whose label holds [text].
+bool spoken(WidgetTester t, String text) {
+  var found = false;
+  void walk(SemanticsNode n) {
+    if (n.label.contains(text) || n.value.contains(text)) found = true;
+    n.visitChildren((c) {
+      walk(c);
+      return true;
+    });
+  }
+
+  for (final v in t.binding.renderViews) {
+    final root = v.owner?.semanticsOwner?.rootSemanticsNode;
+    if (root != null) walk(root);
+  }
+  return found;
+}
+
+/// The badge's own count, as a screen reader hears it ('' when there is no badge).
+String badge(WidgetTester t) {
+  final f = find.byKey(const Key('to-review'));
+  if (f.evaluate().isEmpty) return '';
+  return t.getSemantics(f.first).label;
+}
+
+Future<Blessing> stored(WidgetTester t, Folder f, String id) async => (await t.runAsync<Blessing?>(() => f.store.get(id)))!;
+
+Future<Blessing> keep(WidgetTester t, Folder f, Blessing b) async {
+  await t.runAsync(() => f.store.create(b));
+  return b;
+}
+
+Blessing draftOf(String id, {Ownership ownership = Ownership.forMe, String personId = '', DatePrecision precision = DatePrecision.day, bool entered = false, String recipient = ''}) => Blessing(
+      id: id,
+      title: 'Before the surgery',
+      from: 'Dad',
+      utc: DateTime.utc(2026, 11, 20, 18),
+      utcOffset: Duration.zero,
+      place: samplePlace,
+      rawText: 'Words already written for this one.',
+      firstText: 'Words already written for this one.',
+      language: 'en',
+      draft: true,
+      ownership: ownership,
+      personId: personId,
+      precision: precision,
+      entered: entered,
+      recipient: recipient,
+    );
+
+void main() {
+  final emma = Person(id: 'emma', name: 'Emma', created: DateTime.utc(2026, 11, 1));
+  final james = Person(id: 'james', name: 'James', created: DateTime.utc(2026, 11, 2));
+
+  testWidgets('HOME-6: an undated draft passed along, then given to Emma, is counted once, on her sky only', (t) async {
+    final h = t.ensureSemantics();
+    final f = folder(t);
+    await t.runAsync(() => f.store.addPerson(emma));
+    final d = await keep(t, f, draftOf('undated-1', ownership: Ownership.passingOn, precision: DatePrecision.unset, entered: true));
+    await pumpHome(t, f, lock: AppLock(api: NoLockApi(), startUnlocked: true));
+    expect(badge(t), Strings.toReviewLabel(1));
+    // For me: the badge opens it; it is given to Emma, and the page left
+    await tap(t, 'to-review');
+    await tap(t, 'review-person-${emma.id}');
+    await settle(t, frames: 60);
+    await tap(t, 'review-back');
+    expect((await stored(t, f, d.id)).personId, emma.id, reason: 'moved and saved');
+    expect(badge(t), '', reason: 'For me still counts the draft now on Emma\'s ring');
+    // Emma's sky: one draft, counted once
+    await tap(t, 'sky-switch-glass');
+    await tap(t, 'pull-down-p:${emma.id}');
+    expect(badge(t), Strings.toReviewLabel(1), reason: 'one draft on Emma\'s ring counted twice');
+    h.dispose();
+  });
+
+  testWidgets('HOME-9: given to Emma with For empty, then to James: For follows, James', (t) async {
+    final h = t.ensureSemantics();
+    final f = folder(t);
+    await t.runAsync(() async {
+      await f.store.addPerson(emma);
+      await f.store.addPerson(james);
+    });
+    final d = await keep(t, f, draftOf('moved-1'));
+    await pumpHome(t, f, lock: AppLock(api: NoLockApi(), startUnlocked: true));
+    await tap(t, 'to-review');
+    await tap(t, 'review-person-${emma.id}');
+    await settle(t, frames: 60);
+    await tap(t, 'review-back');
+    var row = await stored(t, f, d.id);
+    expect((row.personId, row.recipient), (emma.id, 'Emma'), reason: 'For took her name');
+    // opened again, on Emma's sky now, and moved to James
+    await tap(t, 'to-review');
+    await tap(t, 'review-person-${james.id}');
+    await settle(t, frames: 60);
+    await tap(t, 'review-back');
+    row = await stored(t, f, d.id);
+    expect(row.personId, james.id);
+    expect(row.recipient, 'James', reason: 'the reading page says "For Emma" on James\'s ring');
+    h.dispose();
+  }, skip: true); // HOME-9: on with its fix in review_screen.dart
+
+  testWidgets('HOME-9: a name the person typed in For is never changed by a move', (t) async {
+    final f = folder(t);
+    await t.runAsync(() async {
+      await f.store.addPerson(emma);
+      await f.store.addPerson(james);
+    });
+    final d = await keep(t, f, draftOf('typed-1', recipient: 'Emma Lund'));
+    await pumpHome(t, f, lock: AppLock(api: NoLockApi(), startUnlocked: true));
+    await tap(t, 'to-review');
+    await tap(t, 'review-person-${emma.id}');
+    await settle(t, frames: 60);
+    await tap(t, 'review-back');
+    await tap(t, 'to-review');
+    await tap(t, 'review-person-${james.id}');
+    await settle(t, frames: 60);
+    await tap(t, 'review-back');
+    final row = await stored(t, f, d.id);
+    expect((row.personId, row.recipient), (james.id, 'Emma Lund'));
+  });
+
+  group('HOME-2: the first-run preview of a shared blessing, and the lock', () {
+    const title = 'Before the mission';
+    const words = 'Brother Lund, by the authority of the holy priesthood, I lay my hands upon your head.';
+
+    testWidgets('locked on the return: nothing of it shows, to the eye or a screen reader; unlocked, it is back, file and all', (t) async {
+      final h = t.ensureSemantics();
+      final f = folder(t);
+      final sent = Blessing(
+        id: 'shared-1',
+        title: title,
+        from: 'Elder Park',
+        utc: DateTime.utc(2025, 6, 1, 18),
+        utcOffset: const Duration(hours: -6),
+        place: samplePlace,
+        rawText: words,
+        draft: false,
+      );
+      final api = RefusingLock();
+      final lock = AppLock(api: api);
+      await pumpHome(t, f, lock: lock, share: QueuedShare([IncomingFile(bytes: BlessingRecord.of(sent).toFileBytes())]), firstRun: true);
+      // the first launch from a file: the opening, "A blessing has been shared with you", the preview
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 600)));
+      await settle(t);
+      if (find.byKey(const Key('opening')).evaluate().isNotEmpty) await tap(t, 'opening');
+      await settle(t, frames: 30);
+      await tap(t, 'shared-continue');
+      await settle(t, frames: 30);
+      expect(find.byKey(const Key('shared-preview')), findsOneWidget);
+      expect(find.text(title), findsWidgets);
+      expect(spoken(t, title), isTrue);
+      expect(lock.locked, isFalse);
+
+      // away more than a minute; the face is refused
+      expect(api.active, isNotNull);
+      await t.runAsync(() => api.active!(const Duration(seconds: 61), true));
+      await settle(t, frames: 30);
+      expect(lock.locked, isTrue);
+      expect(api.asked, greaterThan(0), reason: 'the phone was asked on the return');
+      expect(find.text(title), findsNothing, reason: 'the shared title still shows while locked');
+      expect(find.textContaining('Brother Lund'), findsNothing, reason: 'the shared words still show while locked');
+      expect(spoken(t, title), isFalse, reason: 'a screen reader still reads the shared title while locked');
+      expect(spoken(t, 'Brother Lund'), isFalse, reason: 'a screen reader still reads the shared words while locked');
+      expect(find.byKey(const Key('shared-preview')), findsNothing);
+
+      // unlocked: the preview is back, so the file that arrived is not lost
+      api.answer = true;
+      await t.runAsync(() => lock.unlock());
+      await settle(t, frames: 30);
+      expect(lock.locked, isFalse);
+      expect(find.byKey(const Key('shared-preview')), findsOneWidget);
+      expect(find.text(title), findsWidgets);
+      h.dispose();
+    });
+  });
+}

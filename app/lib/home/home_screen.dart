@@ -328,6 +328,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Blessing? _shared;
   bool _sharedBusy = false;
 
+  /// The step of that first run put away when the app locked on it, shown again on the next unlock.
+  Onboard? _sharedParked;
+
   /// The blessing written to the store at Amen, before its words are.
   Future<void>? _saved;
 
@@ -420,6 +423,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (now == _wasLocked) return setState(() {});
     _wasLocked = now;
     now ? _hideBlessings() : _showBlessings();
+    final parked = _sharedParked;
+    if (!now && parked != null) {
+      _sharedParked = null;
+      _engine.setView(parked == Onboard.sharedPreview ? SkyView.dim : SkyView.welcome);
+      _go(parked);
+    }
     final pending = _afterUnlock;
     if (!now && pending != null) {
       _afterUnlock = null;
@@ -443,6 +452,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
     _receiving = false;
     _arrival = null;
+    // the first run's look at a blessing sent here goes too, kept to be shown after the unlock: its
+    // file has left the inbox, so it is not lost
+    if (_shared != null && const {Onboard.opening, Onboard.sharedLine, Onboard.sharedPreview}.contains(_onboard)) {
+      _sharedParked = _onboard == Onboard.sharedPreview ? Onboard.sharedPreview : Onboard.sharedLine;
+      _openingTimer?.cancel();
+      _go(Onboard.none);
+      _leaving.removeAll(const [Onboard.opening, Onboard.sharedLine, Onboard.sharedPreview]);
+    }
     _noticeOn = false;
     _lockedFocus = _blessings.isEmpty ? 0 : _engine.focus.clamp(0, _blessings.length - 1);
     _swapTimer?.cancel();
@@ -1298,6 +1315,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final ring = w.ring;
     // an entry with no date yet has no light on any ring: only whose it is changes
     if (!b.placed) {
+      // the badge counts those to pass along as well as the ring's own: it is in that list only
+      // while it is passed along
+      _passing = [..._passing.where((x) => x.id != b.id), if (ring == null) b]..sort((a, b) => a.utc.compareTo(b.utc));
       await _reloadFamily();
       if (mounted) setState(() {});
       return;
@@ -1978,9 +1998,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         layer(Onboard.rehearsal, () => RehearsalAskLayer(palette: p, onTry: _openPractice, onNotNow: _finishFirstRun)),
       if (built(Onboard.practiceResult))
         layer(Onboard.practiceResult, () => PracticeResultLayer(palette: p, session: _session, onContinue: _finishFirstRun)),
-      if (built(Onboard.sharedLine))
+      // nothing of a blessing sent here while locked, not even as it fades
+      if (built(Onboard.sharedLine) && !_locked)
         layer(Onboard.sharedLine, () => WhileVisible(child: SharedLineLayer(palette: p, onContinue: _sharedContinue))),
-      if (built(Onboard.sharedPreview))
+      if (built(Onboard.sharedPreview) && !_locked)
         layer(
           Onboard.sharedPreview,
           () => SharedPreviewLayer(palette: p, blessing: _shared, busy: _sharedBusy, onKeep: _keepShared, onNotNow: _notNowShared),
