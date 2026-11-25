@@ -81,6 +81,26 @@ void main() {
     expect(names(), ['$id.m4a']);
   });
 
+  testWidgets('REC-4: a playable join that lacks a part on disk is made again with it', (tester) async {
+    // a join of parts 2 to 20 beside all twenty parts: the short first part is only in its part
+    // file, so it must not be removed in favour of the join
+    List<int> tone(int n) => base64Decode(n == 1 ? toneShort : toneTwo);
+    for (var n = 2; n <= 20; n++) {
+      file('$id.part$n.aac').writeAsBytesSync(tone(n));
+    }
+    expect(await speech.join(dir.path, id), '$id.m4a');
+    final without = await seconds('$id.m4a');
+    for (var n = 1; n <= 20; n++) {
+      file('$id.part$n.aac').writeAsBytesSync(tone(n));
+    }
+    expect(await speech.join(dir.path, id), '$id.m4a');
+    final kept = await seconds('$id.m4a');
+    // ignore: avoid_print
+    print('REC-4 a join without the short part $without s; after the relaunch $kept s');
+    expect(kept, greaterThan(without + 0.1), reason: 'the short first part was dropped');
+    expect(names(), ['$id.m4a']);
+  });
+
   testWidgets('REC-4: a join cut short is still made again from every part', (tester) async {
     file('$id.part1.aac').writeAsBytesSync(base64Decode(toneOne));
     file('$id.part2.aac').writeAsBytesSync(base64Decode(toneTwo));
