@@ -40,31 +40,48 @@ object Adts {
     }
 
     /** Every whole frame in [f], stopping at the first damaged or cut-off one. Null when none. */
-    fun read(f: File): Frames? {
-        val b = try { f.readBytes() } catch (_: Exception) { return null }
+    fun read(f: File): Frames? = scan(f).first
+
+    /**
+     * [f] holds bytes that are not frames where a frame should start, or cannot be read at all: damage,
+     * not a cut. A part cut off by a kill ends inside its last frame (a header promising more bytes
+     * than are there, or part of a header), and the frames before it stand: that is not damage, nor is
+     * an empty part. A damaged part is never joined and never deleted (see [join]).
+     */
+    fun damaged(f: File): Boolean = f.length() > 0 && scan(f).second
+
+    private fun scan(f: File): Pair<Frames?, Boolean> {
+        val b = try { f.readBytes() } catch (_: Exception) { return null to true }
+        var damaged = false
         var at = 0
         var rate = 0; var channels = 0; var type = 0
         val out = ArrayList<ByteArray>()
         while (at + 7 <= b.size) {
             val b0 = b[at].toInt() and 0xFF
             val b1 = b[at + 1].toInt() and 0xFF
-            if (b0 != 0xFF || (b1 and 0xF0) != 0xF0) break
+            if (b0 != 0xFF || (b1 and 0xF0) != 0xF0) { damaged = true; break }
             val noCrc = b1 and 1 == 1
             val b2 = b[at + 2].toInt() and 0xFF
             val b3 = b[at + 3].toInt() and 0xFF
             val b4 = b[at + 4].toInt() and 0xFF
             val b5 = b[at + 5].toInt() and 0xFF
             val sf = (b2 shr 2) and 0xF
-            if (sf >= RATES.size) break
+            if (sf >= RATES.size) { damaged = true; break }
             val ch = ((b2 and 1) shl 2) or (b3 shr 6)
             val len = ((b3 and 3) shl 11) or (b4 shl 3) or (b5 shr 5)
             val head = if (noCrc) 7 else 9
-            if (len < head || at + len > b.size) break // cut off: the frames before it stand
+            if (len < head) { damaged = true; break }
+            if (at + len > b.size) break // cut off: the frames before it stand
             if (out.isEmpty()) { rate = RATES[sf]; channels = ch; type = (b2 shr 6) + 1 }
             out.add(b.copyOfRange(at + head, at + len))
             at += len
         }
-        return if (out.isEmpty()) null else Frames(rate, channels, type, out)
+        // fewer than a header's bytes left: a cut inside a header only if they could start one
+        if (!damaged && at < b.size && at + 7 > b.size) {
+            val b0 = b[at].toInt() and 0xFF
+            if (b0 != 0xFF || (at + 1 < b.size && (b[at + 1].toInt() and 0xF0) != 0xF0)) damaged = true
+        }
+        return (if (out.isEmpty()) null else Frames(rate, channels, type, out)) to damaged
     }
 
     /** The length in seconds of an ADTS part or of a joined `.m4a`; 0 when it does not read. */
@@ -87,13 +104,17 @@ object Adts {
 
     /**
      * The parts one after another in a single `.m4a` at [out]. The AAC frames are copied as they
-     * are, not encoded again, so this is quick and loses nothing. Throws when nothing could be read;
-     * the parts are then left on disk.
+     * are, not encoded again, so this is quick and loses nothing. Throws when nothing could be read,
+     * or when any part is [damaged] or not in the first one's format; the parts are then all left on
+     * disk, so none is lost, and recovery tries again at the next launch.
      */
     fun join(parts: List<File>, out: File) {
+        check(parts.none { damaged(it) }) { "a part could not be read; every part is kept" }
         val read = parts.mapNotNull { read(it) }
         require(read.isNotEmpty()) { "no audio in ${parts.size} part(s)" }
         val first = read.first()
+        // never written so; but a part that would be left out is never thrown away with the rest
+        check(read.all { it.rate == first.rate && it.channels == first.channels }) { "the parts differ; every part is kept" }
         val f = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, first.rate, first.channels)
         // the AudioSpecificConfig the frames need: object type, rate index, channels
         val sf = RATES.indexOf(first.rate)
@@ -108,7 +129,6 @@ object Adts {
             val info = MediaCodec.BufferInfo()
             var n = 0L
             for (p in read) {
-                if (p.rate != first.rate || p.channels != first.channels) continue // never written so
                 for (frame in p.frames) {
                     info.set(0, frame.size, n * 1024 * 1_000_000L / first.rate, MediaCodec.BUFFER_FLAG_KEY_FRAME)
                     m.writeSampleData(track, ByteBuffer.wrap(frame), info)

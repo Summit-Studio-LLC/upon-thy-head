@@ -231,6 +231,9 @@ class SpeechChannel(private val activity: () -> Activity?, private val context: 
      */
     private fun recover(target: File): Pair<File, Double>? {
         val parts = SegmentRecorder.partsOnDisk(target)
+        // a damaged part is never thrown away (Adts.damaged): every part stays, with the recording's
+        // note, so nothing of it is lost; it is tried again at each launch
+        check(parts.none { Adts.damaged(it) }) { "a part could not be read; every part is kept" }
         // the joined file exists only once a join finished whole (Adts.join renames it into place):
         // parts beside it are ones Amen had not yet removed when the app closed, and joining them
         // again would replace the whole recording with its tail
@@ -239,6 +242,9 @@ class SpeechChannel(private val activity: () -> Activity?, private val context: 
             parts.forEach { it.delete() }
             return target to whole
         }
+        // a joined file this phone cannot read is never measured as nothing and thrown away: it and
+        // every part stay, with the recording's note, for a later launch (or a later version) to read
+        check(target.length() == 0L) { "the joined file could not be read; it and every part are kept" }
         val heard = parts.filter { Adts.seconds(it) > 0 }
         if (heard.isEmpty()) {
             parts.forEach { it.delete() }
