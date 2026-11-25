@@ -615,7 +615,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     for (final stored in all) {
       final path = _audioOf(stored);
       if (path == null) continue;
-      // the blessing just recorded: its session is writing its words
+      // the blessing just recorded: its session is writing its words (this one's, or an earlier one's)
+      if (_sessionWriting.contains(stored.id)) continue;
       if (stored.id == _session.draft?.id && (_session.wordsState == WordsState.writing || _session.wordsState == WordsState.none)) continue;
       if (wordsDueFromRecording(stored, audioOnPhone: true)) {
         await _writeLaterWords(stored);
@@ -639,19 +640,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       } catch (e) {
         debugPrint('words: ${stored.id}: ${quiet(e)}');
       }
-      final live = _liveOf(stored);
-      if (!live.draft && keepsRecording(live)) {
-        // finished while they were being written: its recording was kept for them (_finishReview).
-        // Not written: it stays kept, and they are tried again at the next launch.
-        if (state != WordsState.done) {
-          if (mounted) setState(() => _writing.remove(stored.id));
-          continue;
-        }
-        if (await _takeWords(stored.id, words, WordsStatus.written)) await _eraseAudio(live);
-      } else if (await _takeWords(stored.id, words, _statusOf(state))) {
-        // (false: deleted while the words were being written)
-        debugPrint('words: wrote ${stored.id} (${_statusOf(state).code})');
-      }
+      // (false: deleted while the words were being written)
+      if (await _takeWords(stored.id, words, _statusOf(state))) debugPrint('words: wrote ${stored.id} (${_statusOf(state).code})');
       if (!mounted) return;
       setState(() => _writing[stored.id] = state);
     }
@@ -687,24 +677,58 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return _copiesOf(stored.id).firstOrNull ?? stored;
   }
 
-  /// Words written from the recording of [id], once the phone is done (which can take minutes):
-  /// onto its row as it stands now, only the words and their state, so nothing changed meanwhile
-  /// (the title, whose it is, its ring) is written back from the copy read when the writing began;
-  /// and onto every copy held here, so whichever is saved next carries them. Typed words stand:
-  /// [words] fill only an empty box, and are kept beneath as the first writing. False when the
-  /// blessing was deleted meanwhile.
+  /// Ids whose words a recording session is writing now (the one just recorded, or one recorded
+  /// before it whose session was replaced by a newer recording), so nothing else writes them too.
+  final Set<String> _sessionWriting = {};
+
+  /// Words written from the recording of [id], once the phone is done (which can take minutes),
+  /// and how it went ([status]): onto its row as it stands now, only the words and their state, so
+  /// nothing changed meanwhile (the title, whose it is, its ring, Finish) is written back from the
+  /// copy read when the writing began; and onto every copy held here, so whichever is saved next
+  /// carries them. Typed words stand: [words] fill only an empty box, and are kept beneath as the
+  /// first writing.
+  ///
+  /// Finished while they were being written, its recording kept for them ([_finishReview]): the
+  /// recording is erased once the blessing has words, written or typed. With none (nothing heard,
+  /// or they could not be written), it stays with the blessing, and Done on its review erases it
+  /// then, as for any blessing whose words did not come. A phone that will write them later
+  /// (Android's download) changes nothing: it stays kept, as decided.
+  ///
+  /// False when the blessing was deleted meanwhile, or the store could not take them.
   Future<bool> _takeWords(String id, String words, WordsStatus status) async {
+    final Blessing? after;
     try {
+      final before = await _store.get(id);
+      if (before == null) return false;
+      if (status == WordsStatus.later && before.wordsStatus == WordsStatus.later) return true;
       await _store.writeWords(id, words: words, status: status);
+      for (final b in _copiesOf(id)) {
+        if (b.rawText.trim().isEmpty) b.rawText = words;
+        if (b.firstText.isEmpty) b.firstText = words;
+        b.wordsStatus = status;
+      }
+      after = await _store.get(id);
+      if (after != null && keepsRecording(before) && !after.draft && !keepsRecording(after) && after.rawText.trim().isNotEmpty) {
+        await _eraseAudio(after);
+      }
     } on StateError {
       return false;
+    } catch (e) {
+      debugPrint('words: could not keep them for $id: ${quiet(e)}');
+      return false;
     }
-    for (final b in _copiesOf(id)) {
-      if (b.rawText.trim().isEmpty) b.rawText = words;
-      if (b.firstText.isEmpty) b.firstText = words;
-      b.wordsStatus = status;
+    return after != null;
+  }
+
+  /// The phone cannot write the words of [id] here. One finished while they were being written
+  /// (its recording kept for them) is told so ([_takeWords]); a draft waits, as before.
+  Future<void> _cannotWrite(String id) async {
+    try {
+      final row = await _store.get(id);
+      if (row != null && !row.draft && keepsRecording(row)) await _takeWords(id, '', WordsStatus.unavailable);
+    } catch (e) {
+      debugPrint('words: ${quiet(e)}');
     }
-    return true;
   }
 
   /// The recording of [b] erased, on its row and every copy held here.
@@ -728,15 +752,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       } catch (e) {
         return debugPrint('words: again ${stored.id}: ${quiet(e)}');
       }
-      if (t.unavailable || t.later) return debugPrint('words: ${stored.id} still cannot be written here');
-      // typed in meanwhile: the person's words stand
-      if (_liveOf(stored).rawText.trim().isNotEmpty) return;
+      if (t.unavailable || t.later) {
+        if (t.unavailable) await _cannotWrite(stored.id);
+        return debugPrint('words: ${stored.id} still cannot be written here');
+      }
+      // typed in meanwhile: the person's words stand (_takeWords keeps them)
+      final typed = _liveOf(stored).rawText.trim().isNotEmpty;
       if (!await _takeWords(stored.id, t.text, WordsStatus.written)) return; // deleted meanwhile
       debugPrint('words: wrote ${stored.id} on trying again');
       if (!mounted) return;
       final reviewing = _reviewing?.id == stored.id && _stage == Stage.review;
       setState(() => _writing[stored.id] = WordsState.done);
-      if (reviewing) _reviewKey.currentState?.wordsArrived();
+      if (reviewing && !typed) _reviewKey.currentState?.wordsArrived();
     } finally {
       _retrying.remove(stored.id);
     }
@@ -755,9 +782,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<void> _writeLaterWords(Blessing stored) async {
     final path = _audioOf(stored);
     if (path == null || !wordsDueFromRecording(stored, audioOnPhone: true) || !_retrying.add(stored.id)) return;
-    // the blessing just recorded, finished while its session still writes its words: the session's
-    // writing takes them (_writeWords)
-    if (stored.id == _session.draft?.id && _session.wordsState == WordsState.writing) {
+    // a recording whose session still writes its words (finished meanwhile): that writing takes them
+    if (_sessionWriting.contains(stored.id)) {
       _retrying.remove(stored.id);
       return;
     }
@@ -775,14 +801,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
       if (t.later || t.unavailable) {
         if (able && mounted) setState(() => _writing.remove(stored.id));
+        if (t.unavailable) await _cannotWrite(stored.id);
         return;
       }
-      // as it is now, not as it was when the writing began (moved to another ring, finished, typed in)
-      final b = _liveOf(stored);
-      final typed = b.rawText.trim().isNotEmpty;
+      // as it is now, not as it was when the writing began (moved to another ring, finished, typed in);
+      // its review already finished, the recording goes now, as it would have at Done (_takeWords)
+      final typed = _liveOf(stored).rawText.trim().isNotEmpty;
       if (!await _takeWords(stored.id, t.text, WordsStatus.written)) return; // deleted meanwhile
-      // its review already finished: the recording goes now, as it would have at Done
-      if (!b.draft) await _eraseAudio(b);
       debugPrint('words: wrote ${stored.id} from its kept recording (typed: $typed)');
       if (!mounted) return;
       final reviewing = _reviewing?.id == stored.id && _stage == Stage.review;
@@ -1097,28 +1122,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _writeWords(RecordSession session, Blessing draft) async {
-    await session.transcribe();
-    // finished (Done, Finish) while they were being written: its recording was kept for them
-    // (_finishReview). Written now: they join it as kept words do, and the recording goes. Not
-    // written: it stays kept, and they are tried again at the next launch.
-    if (!draft.draft && keepsRecording(draft)) {
-      if (session.wordsState != WordsState.done) return;
-      if (!await _takeWords(draft.id, session.words, WordsStatus.written)) return;
-      await _eraseAudio(draft);
-      if (mounted) setState(() {});
-      return;
-    }
-    draft.wordsStatus = _statusOf(session.wordsState);
-    if (session.wordsState == WordsState.done) {
-      draft
-        ..rawText = session.words
-        ..firstText = session.words;
-    }
+    _sessionWriting.add(draft.id);
     try {
-      await _store.update(draft);
-    } on StateError {
-      return; // deleted while the words were being written
+      await session.transcribe();
+    } finally {
+      _sessionWriting.remove(draft.id);
     }
+    // onto the row as it stands now: its review may have saved a newer copy meanwhile (moved to
+    // another ring, retitled, finished: then its recording was kept for these words, _finishReview)
+    final done = session.wordsState == WordsState.done;
+    await _takeWords(draft.id, done ? session.words : '', _statusOf(session.wordsState));
     if (mounted) setState(() {});
   }
 
@@ -1253,7 +1266,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // words still being written from the recording: never both lost if the app closes before they
     // come. The recording is kept for them, as for a recording waiting for the phone to write them,
     // and erased once they are written (_writeWords now, else _writeLaterWords at the next launch).
-    if (b.wordsStatus == WordsStatus.pending && _audioOf(b) != null) b.wordsStatus = WordsStatus.later;
+    final writing = _wordsOf(b) == WordsState.writing || _sessionWriting.contains(b.id) || _retrying.contains(b.id);
+    if ((b.wordsStatus == WordsStatus.pending || writing) && _audioOf(b) != null) b.wordsStatus = WordsStatus.later;
     await _saveReview();
     if (!keepsRecording(b)) await _eraseAudio(b);
     if (!mounted) return;

@@ -14,11 +14,13 @@ import 'package:upon_thy_head/data/blessing.dart';
 import 'package:upon_thy_head/data/samples.dart';
 import 'package:upon_thy_head/people/family.dart';
 import 'package:upon_thy_head/people/person.dart';
+import 'package:upon_thy_head/record/transcriber.dart';
 import 'package:upon_thy_head/share/blessing_file.dart';
 import 'package:upon_thy_head/share/link_crypto.dart';
 import 'package:upon_thy_head/share/link_service.dart';
 import 'package:upon_thy_head/share/links.dart';
 import 'package:upon_thy_head/share/share.dart';
+import 'package:upon_thy_head/strings.dart';
 import 'package:upon_thy_head/widgets/fade.dart';
 
 import 'home_harness.dart';
@@ -75,6 +77,22 @@ class _Share implements ShareApi {
   Future<void> dismiss() async {}
   @override
   Future<void> clean() async {}
+}
+
+/// The microphone, counting.
+class _Mic extends SilentRecorder {
+  int started = 0, cancelled = 0;
+  @override
+  Future<void> start(String path) {
+    started++;
+    return super.start(path);
+  }
+
+  @override
+  Future<void> cancel() {
+    cancelled++;
+    return super.cancel();
+  }
 }
 
 /// The link service in memory, its reads held until the test lets them go.
@@ -144,6 +162,7 @@ void main() {
       expect(words.waiting, isNotEmpty, reason: 'the launch is writing its words');
       await tap(t, 'to-review');
       await tap(t, 'review-done');
+      expect(find.text(Strings.finishBodyLater), findsOneWidget, reason: 'the question says the recording stays until its words are written');
       await tap(t, 'finish-confirm');
       final row = (await t.runAsync(() => h.store.get(b.id)))!;
       expect(row.draft, isFalse, reason: 'finished');
@@ -178,6 +197,62 @@ void main() {
       expect((row.rawText, row.draft, row.audio, row.wordsStatus), ('Words from the kept recording.', false, '', WordsStatus.written));
       expect(file.existsSync(), isFalse);
     });
+  });
+
+  testWidgets('STORE-2: finished while being written, and nothing heard: the recording stays with the blessing', (t) async {
+    final h = homeFolder(t);
+    final words = HeldTranscriber();
+    final b = await t.runAsync(() => _pendingDraft(h, 'pending-3'));
+    final file = File(p.join(h.audioDir, b!.audio));
+    await pumpHome(t, h, transcriber: words);
+    await tap(t, 'to-review');
+    await tap(t, 'review-done');
+    await tap(t, 'finish-confirm');
+    words.release('');
+    await settle(t);
+    final row = (await t.runAsync(() => h.store.get(b.id)))!;
+    expect(row.draft, isFalse);
+    expect(file.existsSync(), isTrue, reason: 'no words came: the recording is all there is of it');
+    expect(row.audio, b.audio);
+  });
+
+  testWidgets('REC-6, the session: the words of a blessing just recorded never write back an older copy', (t) async {
+    final h = homeFolder(t);
+    final words = HeldTranscriber();
+    final emma = Person(id: 'emma', name: 'Emma', created: DateTime.utc(2026, 11, 1));
+    await t.runAsync(() => h.store.addPerson(emma));
+    await pumpHome(t, h, transcriber: words);
+    await tap(t, 'new');
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1000)));
+    await settle(t);
+    await tap(t, 'begin');
+    // past the first ten seconds, then hold Amen
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10600)));
+    await t.pump(const Duration(milliseconds: 50));
+    final g = await t.startGesture(t.getCenter(find.byKey(const Key('hold'))));
+    for (var i = 0; i < 24; i++) {
+      await t.pump(const Duration(milliseconds: 50));
+    }
+    await g.up();
+    await settle(t, frames: 60);
+    await tap(t, 'save-later');
+    expect(words.waiting, hasLength(1), reason: 'the session is writing its words');
+    // Emma's sky and back: the person's own ring read again, a copy of its own
+    await tap(t, 'sky-switch-glass');
+    await tap(t, 'pull-down-${SkyMenu.person(emma.id)}');
+    await tap(t, 'sky-switch-glass');
+    await tap(t, 'pull-down-${SkyMenu.me}');
+    await tap(t, 'to-review');
+    await t.enterText(_field('review-title'), 'New title');
+    await settle(t, frames: 60);
+    await tap(t, 'review-back');
+    final id = (await t.runAsync(() => h.store.list()))!.single.id;
+    expect((await t.runAsync(() => h.store.get(id)))!.title, 'New title', reason: 'saved');
+    words.release('Words from the session.');
+    await settle(t);
+    final row = (await t.runAsync(() => h.store.get(id)))!;
+    expect(row.title, 'New title', reason: 'the session\'s own copy must not write back');
+    expect(row.rawText, 'Words from the session.');
   });
 
   testWidgets('STORE-5: the launch\'s words never write back a title changed meanwhile (to pass along)', (t) async {
@@ -267,8 +342,17 @@ void main() {
     final body = find.descendant(of: find.byKey(const Key('remove-sheet')), matching: find.textContaining('leave'));
     final text = t.widget<Text>(body.first).data!;
     expect(text, startsWith('Two blessings leave this phone with Emma'), reason: 'the draft with no date is removed too');
+    expect(text, contains('One of them is not finished yet.'), reason: 'and it never travelled with a ring');
     await tap(t, 'remove-confirm');
     expect(await t.runAsync(() => h.store.count()), 0, reason: 'what was said is what left');
+  });
+
+  test('HOME-3: the unfinished line in English and Spanish', () {
+    final en = Strings.wordsFor(UiLanguage.english), es = Strings.wordsFor(UiLanguage.spanish);
+    expect(en.removeUnfinished(1), 'One of them is not finished yet. Unfinished blessings are never sent when a ring is handed over.');
+    expect(en.removeUnfinished(3), startsWith('Three of them are not finished yet.'));
+    expect(es.removeUnfinished(1), 'Una de ellas aún no está terminada. Las bendiciones sin terminar nunca se envían al entregar un anillo.');
+    expect(es.removeUnfinished(2), startsWith('Dos de ellas aún no están terminadas.'));
   });
 
   testWidgets('SHARE-5: a link fetched slowly never takes the recording\'s controls away', (t) async {
@@ -281,7 +365,8 @@ void main() {
       return ((await links.make(mine)) as Made).url;
     });
     final share = _Share();
-    await pumpHome(t, h, share: share, links: links);
+    final mic = _Mic();
+    await pumpHome(t, h, share: share, links: links, recorder: mic);
     // the link arrives on the sky; its fetch is held
     share.incoming!(IncomingFile(link: url!));
     await settle(t);
@@ -290,11 +375,24 @@ void main() {
     await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1000)));
     await settle(t);
     await tap(t, 'begin');
-    expect(_stage(t, 'record'), isTrue, reason: 'recording');
-    service.reads.single.complete();
-    await settle(t);
+    expect(mic.started, 1, reason: 'the microphone is on');
+    final lines = <String>[];
+    final was = debugPrint;
+    debugPrint = (String? m, {int? wrapWidth}) => lines.add(m ?? '');
+    try {
+      service.reads.single.complete();
+      // until the link is opened (its copy unlocked), however long that takes here
+      for (var i = 0; i < 200 && !lines.any((l) => l.startsWith('receive: link')); i++) {
+        await settle(t, frames: 2);
+      }
+      await settle(t);
+    } finally {
+      debugPrint = was;
+    }
+    expect(lines.any((l) => l.startsWith('receive: link ArrivalSame')), isTrue, reason: 'the fetch resolved');
     expect(_stage(t, 'record'), isTrue, reason: 'the recording\'s controls stay');
     expect(_stage(t, 'read'), isFalse, reason: 'no reading page over a recording');
+    expect(mic.cancelled, 0, reason: 'the recording goes on');
   });
 
   testWidgets('SHARE-6: a failed import prints nothing of the blessing', (t) async {

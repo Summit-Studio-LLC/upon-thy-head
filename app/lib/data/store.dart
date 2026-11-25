@@ -12,6 +12,25 @@ import '../sky/astro.dart';
 import 'blessing.dart';
 import 'sent_link.dart';
 
+/// A store error, told only by its SQLite code. SQLite's own error repeats the statement and its
+/// bound values (titles, names, words), and an error that is not caught is printed by Flutter even
+/// in a release build, so none of it leaves this file (rule 2: nothing of a blessing in logs).
+class StoreFailure implements Exception {
+  const StoreFailure(this.code);
+  final int code;
+  @override
+  String toString() => 'StoreFailure($code)';
+}
+
+/// [body], with any SQLite error told only by its code ([StoreFailure]).
+T _quietly<T>(T Function() body) {
+  try {
+    return body();
+  } on SqliteException catch (e) {
+    throw StoreFailure(e.extendedResultCode);
+  }
+}
+
 /// Where blessings are kept. The screens use only this; no SQL leaves this file.
 abstract class BlessingStore {
   /// Every blessing, oldest given first; only those of [ownership] when it is set. "For me" here
@@ -268,17 +287,17 @@ class SqliteBlessingStore implements BlessingStore {
     }
   }
 
-  static T _tx<T>(Database db, T Function() body) {
-    db.execute('BEGIN IMMEDIATE');
-    try {
-      final r = body();
-      db.execute('COMMIT');
-      return r;
-    } catch (_) {
-      db.execute('ROLLBACK');
-      rethrow;
-    }
-  }
+  static T _tx<T>(Database db, T Function() body) => _quietly(() {
+        db.execute('BEGIN IMMEDIATE');
+        try {
+          final r = body();
+          db.execute('COMMIT');
+          return r;
+        } catch (_) {
+          db.execute('ROLLBACK');
+          rethrow;
+        }
+      });
 
   static String _owner(Ownership o) => switch (o) {
         Ownership.forMe => 'for_me',
@@ -441,12 +460,16 @@ class SqliteBlessingStore implements BlessingStore {
 
   @override
   Future<void> writeWords(String id, {required String words, required WordsStatus status}) async {
-    _db.execute(
-      "UPDATE blessings SET raw_text = CASE WHEN trim(raw_text) = '' THEN ? ELSE raw_text END, "
-      "first_text = CASE WHEN first_text = '' THEN ? ELSE first_text END, words_state = ?, updated_at_ms = ? WHERE id = ?",
-      [words, words, status.code, DateTime.now().toUtc().millisecondsSinceEpoch, id],
-    );
-    if (_db.updatedRows != 1) throw StateError('No blessing $id to write words to');
+    _tx(_db, () {
+      final rows = _db.select('SELECT raw_text, first_text FROM blessings WHERE id = ?', [id]);
+      if (rows.isEmpty) throw StateError('No blessing $id to write words to');
+      // empty as the screens judge it (Dart's trim: line breaks and tabs too, not only spaces)
+      final raw = rows.first['raw_text'] as String, first = rows.first['first_text'] as String;
+      _db.execute(
+        'UPDATE blessings SET raw_text = ?, first_text = ?, words_state = ?, updated_at_ms = ? WHERE id = ?',
+        [raw.trim().isEmpty ? words : raw, first.isEmpty ? words : first, status.code, DateTime.now().toUtc().millisecondsSinceEpoch, id],
+      );
+    });
   }
 
   @override
@@ -462,14 +485,14 @@ class SqliteBlessingStore implements BlessingStore {
       ];
 
   @override
-  Future<void> addPerson(Person p) async => _db.execute(
+  Future<void> addPerson(Person p) async => _quietly(() => _db.execute(
         'INSERT INTO people (id, name, born, created_at_ms, handed_at_ms) VALUES (?, ?, ?, ?, ?)',
         [p.id, p.name, p.born?.code, p.created.millisecondsSinceEpoch, p.handed?.millisecondsSinceEpoch],
-      );
+      ));
 
   @override
   Future<void> updatePerson(Person p) async {
-    _db.execute('UPDATE people SET name = ?, born = ?, handed_at_ms = ? WHERE id = ?', [p.name, p.born?.code, p.handed?.millisecondsSinceEpoch, p.id]);
+    _quietly(() => _db.execute('UPDATE people SET name = ?, born = ?, handed_at_ms = ? WHERE id = ?', [p.name, p.born?.code, p.handed?.millisecondsSinceEpoch, p.id]));
     if (_db.updatedRows != 1) throw StateError('No family member ${p.id} to update');
   }
 
@@ -562,10 +585,10 @@ class SqliteBlessingStore implements BlessingStore {
       ];
 
   @override
-  Future<void> addLink(SentLink l) async => _db.execute(
+  Future<void> addLink(SentLink l) async => _quietly(() => _db.execute(
         'INSERT INTO links (id, blessing_id, title, sent_at_ms, expires_at_ms, stopped_at_ms) VALUES (?, ?, ?, ?, ?, ?)',
         [l.id, l.blessingId, l.title, l.sent.millisecondsSinceEpoch, l.expires.millisecondsSinceEpoch, l.stopped?.millisecondsSinceEpoch],
-      );
+      ));
 
   @override
   Future<void> setLinkStopped(String id, DateTime at) async =>

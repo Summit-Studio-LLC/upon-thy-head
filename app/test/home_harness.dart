@@ -10,6 +10,7 @@ import 'package:flutter/material.dart' as m;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:upon_thy_head/data/store.dart';
 import 'package:upon_thy_head/home/home_screen.dart';
 import 'package:upon_thy_head/lock/lock.dart';
@@ -71,6 +72,8 @@ Future<void> pumpHome(WidgetTester t, Home h, {Transcriber? transcriber, Recorde
   t.view.devicePixelRatio = 3;
   addTearDown(t.view.reset);
   await t.runAsync(() async {
+    // the app's support folder is this test's own: never the host's, whose audio recovery would tidy
+    expect((await getApplicationSupportDirectory()).path, h.dir.path, reason: 'the support folder is not the test\'s');
     await t.pumpWidget(MediaQuery(
       data: const MediaQueryData(size: Size(402, 874), devicePixelRatio: 3),
       child: CupertinoApp(
