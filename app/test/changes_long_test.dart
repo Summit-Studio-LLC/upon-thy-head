@@ -11,7 +11,7 @@ const _screen = Size(393, 852);
 
 /// A Spanish blessing whose spoken words are one sentence, then 36 "eh," fillers
 /// in a row (the rules merge that run into one change), then a few more words.
-Blessing longFillers() {
+Blessing longFillers({int runs = 1}) {
   final b = Blessing(
     id: 'long-fillers',
     title: 'Bendición',
@@ -21,7 +21,7 @@ Blessing longFillers() {
     place: samplePlace,
     recipient: 'Emma',
     ownership: Ownership.forMe,
-    rawText: 'Te bendigo, ${'eh, ' * 36}con fuerza para este día.',
+    rawText: [for (var i = 0; i < runs; i++) 'Te bendigo, ${'eh, ' * 36}con fuerza para este día.'].join('\n\n'),
     language: 'es',
     draft: false,
   );
@@ -78,7 +78,8 @@ void main() {
       final kind = find.byKey(const Key('sheet-kind'));
       expect(tester.widget<Text>(kind).data, contains(Strings.kindFiller));
       final kindRect = await topOnScreen(tester, kind);
-      expect(kindRect.top, inInclusiveRange(0, _screen.height), reason: 'sheet-kind top ${kindRect.top}');
+      // below the solid band under the bar and the legend (164 at this screen's top), not over it
+      expect(kindRect.top, inInclusiveRange(164, _screen.height), reason: 'sheet-kind top ${kindRect.top}');
       expect(kindRect.bottom, lessThanOrEqualTo(_screen.height), reason: 'sheet-kind bottom ${kindRect.bottom}');
 
       final was = find.byKey(const Key('sheet-was'));
@@ -95,6 +96,29 @@ void main() {
         await tester.tap(finder);
         await tester.pump();
       }
+      // the bar's Done and the legend's Restore all / Use polished are not covered by the sheet
+      for (final key in ['changes-all', 'changes-done', 'changes-back']) {
+        expect(find.byKey(Key(key)).hitTestable(), findsOneWidget, reason: '$key can be pressed');
+      }
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('the next change starts at its top, not where the last one was scrolled to (${language.name})', (tester) async {
+      Strings.use(language);
+      final b = longFillers(runs: 2);
+      expect(b.changes, hasLength(2));
+      await pumpScreen(tester, b);
+      final was = find.byKey(const Key('sheet-was'));
+      final area = find.ancestor(of: was, matching: find.byType(SingleChildScrollView)).first;
+      final top = tester.getRect(area).top;
+      // scroll the first change's original to its end
+      await tester.drag(area, const Offset(0, -20000));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(was).top, lessThan(top), reason: 'scrolled');
+      await tester.tap(find.byKey(const Key('sheet-next')));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(find.byKey(const Key('sheet-step'))).data, Strings.stepOf(2, 2));
+      expect(tester.getRect(was).top, closeTo(top, 1), reason: 'the second change shows its Original from the start');
       expect(tester.takeException(), isNull);
     });
   }

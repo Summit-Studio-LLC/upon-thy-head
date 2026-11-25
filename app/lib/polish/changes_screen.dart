@@ -664,7 +664,7 @@ class ChangesLayerState extends State<ChangesLayer> with TickerProviderStateMixi
           // A run of fillers is one change. At the largest text size that original is
           // taller than the screen, and this sheet, pinned to the bottom, grows off
           // the top. Keep it under the bar and the legend (the solid band is 164 + dy).
-          Positioned(left: 0, right: 0, bottom: 0, child: _sheet(p, b, box.maxHeight - (164 + dy))),
+          Positioned(left: 0, right: 0, bottom: 0, child: _sheet(p, b, math.max(0, box.maxHeight - (164 + dy)))),
         ]);
       }),
     );
@@ -813,6 +813,8 @@ class ChangesLayerState extends State<ChangesLayer> with TickerProviderStateMixi
                   child: Transform.translate(
                     offset: Offset(dx, 0),
                     child: SingleChildScrollView(
+                      // each change (and each blessing) starts at its top; keeping or restoring one keeps its place
+                      key: ValueKey((_id, _shown)),
                       primary: false,
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(minHeight: 90),

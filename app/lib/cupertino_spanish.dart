@@ -11,13 +11,11 @@ class _LookUpDelegate extends LocalizationsDelegate<CupertinoLocalizations> {
   bool isSupported(Locale locale) => GlobalCupertinoLocalizations.delegate.isSupported(locale);
 
   @override
-  Future<CupertinoLocalizations> load(Locale locale) async {
-    final base = await GlobalCupertinoLocalizations.delegate.load(locale);
-    if (locale.languageCode != 'es') {
-      return base;
-    }
-    return _ConsultarLookUp(base);
-  }
+  // Flutter's own loads at once (a SynchronousFuture); `then` keeps it so, where an async body would
+  // hold every delegate's words back a frame on the first frame and on each change of language.
+  Future<CupertinoLocalizations> load(Locale locale) => GlobalCupertinoLocalizations.delegate
+      .load(locale)
+      .then((base) => locale.languageCode == 'es' ? _ConsultarLookUp(base) : base);
 
   @override
   bool shouldReload(_LookUpDelegate old) => false;
