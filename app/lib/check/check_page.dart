@@ -55,6 +55,21 @@ class PhoneCheckPageState extends State<PhoneCheckPage> implements CheckHost {
   /// The last full report, as copied.
   String report = '';
 
+  /// Cleared in [dispose]. The checks read it (as [CheckHost.open]) so a closed page
+  /// does not keep driving the real recorder.
+  bool _open = true;
+
+  @override
+  bool get open => _open;
+
+  @override
+  void dispose() {
+    _open = false;
+    // a check may be recording right now; stop it before the person can start a blessing
+    unawaited(releaseRecorder());
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -90,6 +105,9 @@ class PhoneCheckPageState extends State<PhoneCheckPage> implements CheckHost {
     if (_running) return;
     _set(() => _running = true);
     for (final r in _rows.where((r) => numbers.contains(r.item.number))) {
+      // The page may have been popped while the previous check was waiting. Do not start
+      // another: a later check would start or cancel the recorder a blessing is now using.
+      if (!open) break;
       _set(() {
         r.state = _State.running;
         r.error = null;

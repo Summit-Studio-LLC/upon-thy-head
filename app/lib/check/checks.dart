@@ -60,9 +60,27 @@ class CheckOutcome {
   final List<CheckAction> actions;
 }
 
-/// What a check may ask of the page: to put the sky over everything while it measures.
+/// What a check may ask of the page: to put the sky over everything while it measures,
+/// and whether that page is still on screen.
 abstract class CheckHost {
   void showOver(Widget? w);
+
+  /// False once the phone-check page is disposed. Checks that use the real recorder
+  /// look at this before every start, stop or cancel after a wait, and do not stop a
+  /// recording they no longer own: that recorder is the one a blessing uses, and
+  /// cancel deletes its parts.
+  bool get open;
+}
+
+/// True while check 5 or 6 holds the real recorder, so a closed page can stop it at once.
+bool _checkRecording = false;
+
+/// The phone-check page is closing. A recording a check started is cancelled now, before the
+/// person can start a blessing: left running, the microphone would go on with nothing on screen.
+Future<void> releaseRecorder() async {
+  if (!_checkRecording) return;
+  _checkRecording = false;
+  await NativeSpeech.instance.cancel();
 }
 
 class PhoneCheckItem {
@@ -80,8 +98,8 @@ List<PhoneCheckItem> phoneChecks() => [
       PhoneCheckItem(2, 'Speech engines', const Duration(seconds: 30), (_) => _engines()),
       PhoneCheckItem(3, 'Writing the prepared recordings', const Duration(minutes: 5), (_) => _recordings()),
       PhoneCheckItem(4, 'Permissions', const Duration(minutes: 2), (_) => _permissions()),
-      PhoneCheckItem(5, 'The microphone', const Duration(minutes: 3), (_) => _microphone()),
-      PhoneCheckItem(6, 'A cut-off recording', const Duration(minutes: 3), (_) => _cutOff()),
+      PhoneCheckItem(5, 'The microphone', const Duration(minutes: 3), _microphone),
+      PhoneCheckItem(6, 'A cut-off recording', const Duration(minutes: 3), _cutOff),
       PhoneCheckItem(7, 'The sky\'s speed', const Duration(seconds: 60), _sky),
       PhoneCheckItem(8, 'The lock', const Duration(seconds: 10), (_) => _lockMethod()),
       PhoneCheckItem(9, 'Location', const Duration(minutes: 3), (_) => _location()),
@@ -228,8 +246,9 @@ String _first(String s, int n) {
 
 int _marks(String s) => RegExp(r'[.,;:!?¿¡]').allMatches(s).length;
 
-/// One recording through one engine: a sentence for the report.
-Future<String> _write(String lang, String path, String engine) async {
+/// One recording through one engine: a sentence for the report, and whether words came back.
+/// [worked] is not "the call succeeded". An empty reply is still "N words wrong out of N".
+Future<({String line, bool worked})> _write(String lang, String path, String engine) async {
   final said = lang == 'en' ? spokenEnglish : spokenSpanish;
   final label = '${_langName[lang]}, ${_engineName(engine)}';
   try {
@@ -241,17 +260,21 @@ Future<String> _write(String lang, String path, String engine) async {
     final um = lang == 'en'
         ? (words(text).contains('um') ? '"um" kept' : '"um" dropped')
         : 'no "um" in this recording';
-    return '$label (${m['locale']}): ${w.errors} words wrong out of ${w.spoken}; '
-        '${took.toStringAsFixed(1)} s to write ${secs.toStringAsFixed(1)} s of audio; '
-        '${_marks(text)} punctuation marks of ${_marks(said)} spoken; $um. '
-        'It wrote: "${_first(text, 200)}"';
+    return (
+      line: '$label (${m['locale']}): ${w.errors} words wrong out of ${w.spoken}; '
+          '${took.toStringAsFixed(1)} s to write ${secs.toStringAsFixed(1)} s of audio; '
+          '${_marks(text)} punctuation marks of ${_marks(said)} spoken; $um. '
+          'It wrote: "${_first(text, 200)}"',
+      // Words came back only when the text is not empty and fewer words are wrong than were spoken.
+      worked: text.trim().isNotEmpty && w.errors < w.spoken,
+    );
   } on PlatformException catch (e) {
     if (e.code == 'unavailable' && (e.message ?? '').startsWith('no on-device engine')) {
-      return '$label: cannot write ${_langName[lang]} on this phone without sending it to Apple, so it was not tried.';
+      return (line: '$label: cannot write ${_langName[lang]} on this phone without sending it to Apple, so it was not tried.', worked: false);
     }
-    return '$label: ${e.code == 'unavailable' ? 'cannot' : 'failed'}: ${e.message}';
+    return (line: '$label: ${e.code == 'unavailable' ? 'cannot' : 'failed'}: ${e.message}', worked: false);
   } on TimeoutException {
-    return '$label: no answer after 100 seconds; stopped waiting.';
+    return (line: '$label: no answer after 100 seconds; stopped waiting.', worked: false);
   }
 }
 
@@ -271,14 +294,14 @@ Future<CheckOutcome> _recordings() async {
         lines.add('${_langName[lang]}, Apple\'s new engine: its $id language model is not downloaded yet, so it was not tried.');
         actions.add(_download(id));
       } else {
-        lines.add(await _write(lang, path, 'analyzer'));
+        lines.add((await _write(lang, path, 'analyzer')).line);
       }
     }
     if (speech != 'granted') {
       lines.add('${_langName[lang]}, the older recogniser: not tried, because it needs speech-recognition permission ($speech). '
           'See check 4.');
     } else {
-      lines.add(await _write(lang, path, 'recognizer'));
+      lines.add((await _write(lang, path, 'recognizer')).line);
     }
   }
   return CheckOutcome(lines, actions);
@@ -332,12 +355,12 @@ Future<CheckOutcome> _permissions() async {
     lines.add('The new engine without speech-recognition permission: not tried yet, because its en-US model is not downloaded (check 3).');
   } else {
     final before = speech;
-    final r = await _write('en', (await _audio())['en']!, 'analyzer');
+    final written = await _write('en', (await _audio())['en']!, 'analyzer');
     final after = (await _check.invokeMethod<String>('speechAuth'))!;
-    final worked = r.contains('words wrong out of');
+    final worked = written.worked;
     lines.add(worked
-        ? 'The new engine without speech-recognition permission (${_permWords(before)}): it works. $r'
-        : 'The new engine without speech-recognition permission (${_permWords(before)}): it did not work. $r');
+        ? 'The new engine without speech-recognition permission (${_permWords(before)}): it works. ${written.line}'
+        : 'The new engine without speech-recognition permission (${_permWords(before)}): it did not work. ${written.line}');
     lines.add(after == before
         ? 'No question appeared and the permission is still ${_permWords(after)}.'
         : 'The permission changed from ${_permWords(before)} to ${_permWords(after)} while it ran.');
@@ -362,13 +385,22 @@ Future<String> _tmp(String name) async {
   return p.join(dir.path, name);
 }
 
-Future<CheckOutcome> _microphone() async {
+Future<CheckOutcome> _microphone(CheckHost host) async {
   final mic = await _check.invokeMethod<String>('askMicrophone');
   if (mic != 'granted') return CheckOutcome(['The microphone is refused, so nothing could be recorded. Allow it in iPhone Settings > Apps > Upon Thy Head.']);
   final path = await _tmp('microphone.m4a');
+  // The waits above may have outlived the page. start() cancels whatever is recording now.
+  if (!host.open) return CheckOutcome(['The phone check closed before this could record.']);
   final rec = NativeSpeech.instance;
+  _checkRecording = true;
   await rec.start(path);
   await Future<void>.delayed(const Duration(seconds: 5));
+  if (!host.open) {
+    // The page cancelled this recording as it closed (releaseRecorder); stop() now would end
+    // whatever is recording since, which may be a blessing.
+    return CheckOutcome(['The phone check closed while this was still recording, so the recording was stopped.']);
+  }
+  _checkRecording = false;
   final out = await rec.stop();
   final m = (await _check.invokeMethod<Map<Object?, Object?>>('inspect', {'path': out}))!;
   if (m['error'] != null) return CheckOutcome(['Recorded, but the file ${m['error']} (${m['bytes']} bytes).']);
@@ -396,15 +428,22 @@ Future<CheckOutcome> _microphone() async {
 
 // ---- 6. a cut-off recording ----
 
-Future<CheckOutcome> _cutOff() async {
+Future<CheckOutcome> _cutOff(CheckHost host) async {
   if (await _check.invokeMethod<String>('askMicrophone') != 'granted') return CheckOutcome(['The microphone is refused, so this could not be tried.']);
   // in the real audio folder, as a blessing's recording is (the next launch would clear anything left)
   final path = p.join(await defaultAudioDir(), 'phone-check-cutoff.m4a');
+  // The waits above may have outlived the page. start() cancels whatever is recording now.
+  if (!host.open) return CheckOutcome(['The phone check closed before this could record.']);
   final rec = NativeSpeech.instance;
   final watch = Stopwatch()..start();
+  _checkRecording = true;
   await rec.start(path);
   try {
     await Future<void>.delayed(const Duration(seconds: 10));
+    if (!host.open) {
+      // cancel(), below, deletes the current parts. A blessing may own the recorder now.
+      return CheckOutcome(['The phone check closed while this was still recording, so the recording was stopped.']);
+    }
     final m = (await _check.invokeMethod<Map<Object?, Object?>>('partSeconds', {'path': path}))!;
     final t = watch.elapsedMilliseconds / 1000, s = (m['seconds'] as num).toDouble();
     if (m['bytes'] == 0) {
@@ -419,7 +458,13 @@ Future<CheckOutcome> _cutOff() async {
           : 'That is ${(t - s).toStringAsFixed(1)} s short, more than the two or so seconds seen on the simulator.',
     ]);
   } finally {
-    await rec.cancel();
+    // Only cancel a recording this check still owns. After the page closes, cancel()
+    // would delete the parts of a blessing that started in the meantime.
+    // The page cancelled it already if it closed (releaseRecorder).
+    if (host.open && _checkRecording) {
+      _checkRecording = false;
+      await rec.cancel();
+    }
   }
 }
 
