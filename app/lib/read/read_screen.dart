@@ -108,6 +108,10 @@ class ReadLayerState extends State<ReadLayer> with SingleTickerProviderStateMixi
 
   /// The delete question's words: its links, and what went wrong.
   int _live = 0;
+
+  /// Sent, and a link of it is still live: the sent question says the link keeps working. Sent only
+  /// as a file, there is no link, so it says the file sent stays theirs.
+  bool _sentLinkLive = false;
   String? _deleteNote;
   bool _deleteBusy = false;
 
@@ -291,7 +295,17 @@ class ReadLayerState extends State<ReadLayer> with SingleTickerProviderStateMixi
     if (!completed) return;
     await widget.onSent?.call(b);
     // one passed along: keep a copy, or let it go now
-    if (mounted && b.ownership == Ownership.passingOn && identical(b, widget.blessing)) setState(() => _sentSheet = true);
+    if (b.ownership != Ownership.passingOn) return;
+    var live = 0;
+    try {
+      live = await widget.liveLinks?.call(b) ?? 0;
+    } catch (_) {}
+    if (mounted && identical(b, widget.blessing)) {
+      setState(() {
+        _sentLinkLive = live > 0;
+        _sentSheet = true;
+      });
+    }
   }
 
   @override
@@ -432,7 +446,7 @@ class ReadLayerState extends State<ReadLayer> with SingleTickerProviderStateMixi
               onYourLinks: widget.onYourLinks,
             ),
           ),
-        // sent, and passed along: keep a copy here, or delete it (its link keeps working)
+        // sent, and passed along: keep a copy here, or delete it (its link, or the file sent, stays)
         Positioned.fill(
           child: ConfirmSheet(
             palette: p,
@@ -440,7 +454,7 @@ class ReadLayerState extends State<ReadLayer> with SingleTickerProviderStateMixi
             barrier: true,
             title: Strings.sentTitle,
             body: Strings.sentBody,
-            note: Strings.sentDeleteNote,
+            note: _sentLinkLive ? Strings.sentDeleteNote : Strings.sentFileDeleteNote,
             noteKey: const Key('sent-note'),
             dangerLabel: Strings.delete,
             safeLabel: Strings.keep,
