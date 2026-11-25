@@ -661,7 +661,10 @@ class ChangesLayerState extends State<ChangesLayer> with TickerProviderStateMixi
               ),
             ),
           ),
-          Positioned(left: 0, right: 0, bottom: 0, child: _sheet(p, b)),
+          // A run of fillers is one change. At the largest text size that original is
+          // taller than the screen, and this sheet, pinned to the bottom, grows off
+          // the top. Keep it under the bar and the legend (the solid band is 164 + dy).
+          Positioned(left: 0, right: 0, bottom: 0, child: _sheet(p, b, box.maxHeight - (164 + dy))),
         ]);
       }),
     );
@@ -713,9 +716,11 @@ class ChangesLayerState extends State<ChangesLayer> with TickerProviderStateMixi
     return null;
   }
 
-  Widget _sheet(Palette p, Blessing b) {
+  Widget _sheet(Palette p, Blessing b, double maxHeight) {
+    // Short changes keep their own height. Only one that does not fit is capped.
     return Container(
       key: const Key('changes-sheet'),
+      constraints: BoxConstraints(maxHeight: maxHeight),
       padding: const EdgeInsets.fromLTRB(24, 20, 24, 38),
       decoration: BoxDecoration(
         color: p.raised,
@@ -798,23 +803,32 @@ class ChangesLayerState extends State<ChangesLayer> with TickerProviderStateMixi
                 ]),
               ),
               const SizedBox(height: 12),
-              Opacity(
-                opacity: op,
-                child: Transform.translate(
-                  offset: Offset(dx, 0),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 90),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      _pairRow(p, Strings.original, Text(shown.shownWas, key: const Key('sheet-was'), style: serif(18, 26, p.ink2, italic: true).copyWith(leadingDistribution: TextLeadingDistribution.even))),
-                      const SizedBox(height: 10),
-                      _pairRow(
-                        p,
-                        Strings.polished,
-                        shown.now.isEmpty
-                            ? Text(Strings.leftOut, key: const Key('sheet-now'), style: serif(18, 26, p.ink3, italic: true).copyWith(leadingDistribution: TextLeadingDistribution.even))
-                            : Text(shown.shownNow, key: const Key('sheet-now'), style: serif(18, 26, p.ink).copyWith(leadingDistribution: TextLeadingDistribution.even)),
+              // The heading and the buttons stay put. These two lines scroll when a
+              // long original does not fit under the cap; when it does, this is the
+              // same height as the column was.
+              Flexible(
+                fit: FlexFit.loose,
+                child: Opacity(
+                  opacity: op,
+                  child: Transform.translate(
+                    offset: Offset(dx, 0),
+                    child: SingleChildScrollView(
+                      primary: false,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 90),
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                          _pairRow(p, Strings.original, Text(shown.shownWas, key: const Key('sheet-was'), style: serif(18, 26, p.ink2, italic: true).copyWith(leadingDistribution: TextLeadingDistribution.even))),
+                          const SizedBox(height: 10),
+                          _pairRow(
+                            p,
+                            Strings.polished,
+                            shown.now.isEmpty
+                                ? Text(Strings.leftOut, key: const Key('sheet-now'), style: serif(18, 26, p.ink3, italic: true).copyWith(leadingDistribution: TextLeadingDistribution.even))
+                                : Text(shown.shownNow, key: const Key('sheet-now'), style: serif(18, 26, p.ink).copyWith(leadingDistribution: TextLeadingDistribution.even)),
+                          ),
+                        ]),
                       ),
-                    ]),
+                    ),
                   ),
                 ),
               ),
