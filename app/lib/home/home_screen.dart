@@ -1277,6 +1277,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final b = _reviewing;
     if (b == null) return;
     final arriving = b.entered && b.draft && b.placed && _reviewFrom == Stage.home;
+    final wasDraft = b.draft;
     b.draft = false;
     // words still being written from the recording: never both lost if the app closes before they
     // come. The recording is kept for them, as for a recording waiting for the phone to write them,
@@ -1284,24 +1285,38 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // as the Finish question said when it was shown (a quiet retry may have ended since)
     final keep = _finishKeeps ?? _keptAtFinish(b);
     _finishKeeps = null;
+    final status = b.wordsStatus;
     if (keep && _audioOf(b) != null) b.wordsStatus = WordsStatus.later;
     // not kept: the recording leaves in the same save that finishes it, so no close between the
     // two leaves it attached; its file goes after (one left by a close just then belongs to nothing,
     // and the next launch removes it)
     final name = keepsRecording(b) ? '' : b.audio;
     if (name.isNotEmpty) b.audio = '';
+    var saved = false;
     try {
       await _store.update(b);
-      for (final c in _copiesOf(b.id)) {
-        if (name.isNotEmpty) c.audio = '';
-      }
-      if (name.isNotEmpty) await _store.deleteAudioFile(name);
+      saved = true;
     } on StateError {
       // deleted meanwhile
     } catch (e) {
-      // not saved (the store could not take it): the recording stays with the blessing
+      // not saved (the store could not take it): the blessing stays as it was, a draft with its
+      // recording, in memory as in the store
+      b
+        ..draft = wasDraft
+        ..wordsStatus = status;
       if (name.isNotEmpty) b.audio = name;
       debugPrint('review: could not finish ${b.id}: ${quiet(e)}');
+    }
+    if (saved && name.isNotEmpty) {
+      for (final c in _copiesOf(b.id)) {
+        c.audio = '';
+      }
+      try {
+        await _store.deleteAudioFile(name);
+      } catch (e) {
+        // the row no longer refers to it: the next launch removes it
+        debugPrint('review: could not delete a recording: ${quiet(e)}');
+      }
     }
     if (mounted) setState(() {});
     if (!mounted) return;
@@ -1771,7 +1786,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         await _switchSky('', focusId: kept.isEmpty ? null : kept.last);
         return;
       } else if (a is ArrivalDifferent) {
-        final mine = a.mine;
+        // as saved now: its words may have been written from its recording meanwhile (the recording
+        // then let go), which the copy read when it arrived would put back
+        final mine = await _store.get(a.mine.id) ?? a.mine;
         a.record.writeOver(mine);
         // A recording kept with the person's own copy stays (Noah, 2026-11-16): it is still the
         // blessing as it was given. A draft with its recording stays a draft, so its review page
@@ -2314,7 +2331,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         if ((await links.liveOf(b.id)).isNotEmpty && await links.stopAllOf(b.id) != StopResult.stopped) return false;
       }
     }
-    await _store.removePerson(p.id);
+    // only what was counted when it was confirmed: a blessing put on their ring while the links were
+    // being stopped stays, on the person's own ring
+    await _store.removePerson(p.id, only: {for (final b in theirs) b.id});
     debugPrint('family: removed ${p.id}');
     await _reloadFamily();
     if (!mounted) return true;
@@ -2336,12 +2355,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final p = _editing, links = _links;
     if (p == null || links == null) return const NotMade(LinkTrouble.unavailable);
     await _reloadFamily();
-    final ring = _family.on(p.id);
+    // what this link carries, fixed before it is made (its copy is locked from these, now): once it
+    // is sent, the removal question names what it does not. Words that come during the upload do
+    // not join it.
+    final ring = [for (final b in _family.on(p.id)) if (travelsInRing(b)) b];
+    final ids = {for (final b in ring) b.id};
+    final asked = _ringAsked[p.id] = (_ringAsked[p.id] ?? 0) + 1;
     final made = await links.makeRing(p.id, ring, keptBy: keptBy, title: Strings.ringOf(p.name));
-    // what this link carries, fixed now: once it is sent, the removal question names what it does not
-    if (made is Made) _ringMade[p.id] = {for (final b in ring) if (travelsInRing(b)) b.id};
+    // a link asked for earlier, answered late, never stands for the one on the sheet
+    if (made is Made && asked == _ringAsked[p.id]) _ringMade[p.id] = ids;
     return made;
   }
+
+  /// How many ring links have been asked for, for each family member (the newest is the one shown).
+  final Map<String, int> _ringAsked = {};
 
   /// The blessings in the ring link last made for each family member, and in the one last sent.
   final Map<String, Set<String>> _ringMade = {}, _ringSentIds = {};

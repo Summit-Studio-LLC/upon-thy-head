@@ -415,7 +415,7 @@ class _NoStore implements BlessingStore {
   @override
   Future<void> removeLink(String id) async {}
   @override
-  Future<void> removePerson(String id) async {}
+  Future<void> removePerson(String id, {Set<String>? only}) async {}
   @override
   Future<void> setLinkStopped(String id, DateTime at) async {}
   @override

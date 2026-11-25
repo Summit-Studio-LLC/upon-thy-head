@@ -95,6 +95,42 @@ class _FailingWords implements Transcriber {
   }
 }
 
+/// Files as the app's, except one recording whose deletion waits until [gate] completes.
+final class _GatedDelete extends IOOverrides {
+  _GatedDelete(this.name);
+  final String name;
+  final gate = Completer<void>();
+  bool waiting = false;
+  @override
+  File createFile(String path) {
+    final f = super.createFile(path);
+    return p.basename(path) == name ? _HeldFile(f, this) : f;
+  }
+}
+
+class _HeldFile implements File {
+  _HeldFile(this._f, this._o);
+  final File _f;
+  final _GatedDelete _o;
+  @override
+  String get path => _f.path;
+  @override
+  Future<bool> exists() => _f.exists();
+  @override
+  bool existsSync() => _f.existsSync();
+  @override
+  Future<FileSystemEntity> delete({bool recursive = false}) async {
+    _o.waiting = true;
+    await _o.gate.future;
+    return _f.delete(recursive: recursive);
+  }
+
+  @override
+  void writeAsBytesSync(List<int> bytes, {FileMode mode = FileMode.write, bool flush = false}) => _f.writeAsBytesSync(bytes, mode: mode, flush: flush);
+  @override
+  dynamic noSuchMethod(Invocation i) => throw UnimplementedError('${i.memberName}');
+}
+
 /// The microphone, counting.
 class _Mic extends SilentRecorder {
   int started = 0, cancelled = 0;
@@ -116,8 +152,13 @@ class _HeldService implements LinkService {
   final Map<String, Uint8List> copies = {};
   final List<Completer<void>> reads = [];
   var _n = 0;
+  /// Holds the next upload until completed.
+  Completer<void>? createGate;
+
   @override
   Future<CreateResult> create(Uint8List locked) async {
+    final gate = createGate;
+    if (gate != null) await gate.future;
     final id = 'L${(_n++).toString().padLeft(21, '0')}';
     copies[id] = locked;
     return Created(id: id, expires: DateTime.utc(2026, 12, 16), stop: 'T' * 43);
@@ -421,7 +462,7 @@ void main() {
       expect(find.text(Strings.wordsLaterHere), findsNothing, reason: 'never Android\'s download message on the iPhone');
       await tap(t, 'review-done');
       expect(t.getRect(find.byKey(const Key('finish-sheet'))).top, lessThan(874), reason: 'a finished blessing reopened asks before its recording is erased');
-      expect(find.text(Strings.finishBody), findsOneWidget);
+      expect(find.text(Strings.finishBodyNoWords), findsOneWidget, reason: 'no words came: it does not say they stay');
       await tap(t, 'finish-confirm');
       expect(file.existsSync(), isFalse, reason: 'Done erases it, as the question said');
     });
@@ -583,6 +624,165 @@ void main() {
       expect((await h.store.get(b.id))!.audio, b.audio, reason: 'kept: the phone has not written words from it');
       expect(File(p.join(h.audioDir, b.audio)).existsSync(), isTrue);
       await h.store.close();
+    });
+  });
+
+  group('round 5 (review of e02769b)', () {
+    testWidgets('B-a: words that come while the ring link is uploading were not in it, and the removal says so', (t) async {
+      final h = homeFolder(t);
+      final words = HeldTranscriber();
+      final emma = Person(id: 'emma', name: 'Emma', created: DateTime.utc(2026, 11, 1));
+      final done = sampleBlessings().firstWhere((b) => b.id == 'surgery')
+        ..draft = false
+        ..personId = emma.id;
+      final service = _HeldService()..createGate = Completer<void>();
+      final links = Links(store: h.store, crypto: NodeLinkCrypto(), secrets: MemorySecrets(), service: service);
+      final share = _Share()..linkSent = true;
+      await t.runAsync(() async {
+        await h.store.addPerson(emma);
+        await h.store.create(done);
+      });
+      await t.runAsync(() => _pendingDraft(h, 'emma-upload', personId: emma.id));
+      await pumpHome(t, h, transcriber: words, share: share, links: links);
+      await tap(t, 'sky-switch-glass');
+      await tap(t, 'pull-down-${SkyMenu.person(emma.id)}');
+      await tap(t, 'to-review');
+      await tap(t, 'review-done');
+      await tap(t, 'finish-confirm');
+      await tap(t, 'read-back');
+      await tap(t, 'sky-switch-glass');
+      await tap(t, 'pull-down-${SkyMenu.manage}');
+      await tap(t, 'family-row-${emma.id}');
+      await tap(t, 'person-hand-over');
+      await tap(t, 'hand-over-send');
+      // the upload is held; the words come meanwhile; then it is done
+      for (var i = 0; i < 100 && service.copies.isEmpty && !service.createGate!.isCompleted; i++) {
+        await settle(t, frames: 2);
+        if (i == 20) {
+          words.release('Words that came during the upload.');
+          await settle(t);
+          service.createGate!.complete();
+        }
+      }
+      for (var i = 0; i < 100 && find.byKey(const Key('hand-over-delete')).evaluate().isEmpty; i++) {
+        await settle(t, frames: 2);
+      }
+      await tap(t, 'hand-over-delete');
+      final body = find.descendant(of: find.byKey(const Key('remove-sheet')), matching: find.textContaining('leave'));
+      expect(t.widget<Text>(body.first).data, contains('One of them was not in the ring you sent.'));
+    });
+
+    testWidgets('B3, forced: a title autosaved while the recording\'s file is being deleted keeps the words', (t) async {
+      final h = homeFolder(t);
+      final b = await t.runAsync(() async {
+        final b = await _pendingDraft(h, 'kept-race', status: WordsStatus.later);
+        b.draft = false;
+        await h.store.update(b);
+        return b;
+      });
+      final o = _GatedDelete(b!.audio);
+      await IOOverrides.runWithIOOverrides(() async {
+        final words = HeldTranscriber();
+        await pumpHome(t, h, transcriber: words);
+        await tap(t, 'read');
+        await tap(t, 'read-edit');
+        await t.enterText(_field('review-title'), 'A title typed meanwhile');
+        words.release('The words, written.');
+        for (var i = 0; i < 100 && !o.waiting; i++) {
+          await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+          await t.pump();
+        }
+        expect(o.waiting, isTrue, reason: 'the words are saved and the file\'s deletion is held');
+        // the title's autosave, now
+        await t.pump(const Duration(milliseconds: 500));
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await t.pump();
+        o.gate.complete();
+        await settle(t);
+        final row = (await t.runAsync(() => h.store.get(b.id)))!;
+        expect((row.title, row.rawText, row.audio), ('A title typed meanwhile', 'The words, written.', ''));
+      }, o);
+    });
+
+    test('B-d: removing someone removes only what was counted; anything put on their ring since stays, on the person\'s own', () async {
+      final dir = Directory.systemTemp.createTempSync('remove_only');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final h = Home(dir, SqliteBlessingStore.open(p.join(dir.path, 'blessings.sqlite'), audioDir: p.join(dir.path, 'audio')));
+      Directory(h.audioDir).createSync();
+      await h.store.addPerson(Person(id: 'emma', name: 'Emma', created: DateTime.utc(2026, 11, 1)));
+      final counted = await _pendingDraft(h, 'counted', personId: 'emma');
+      final later = await _pendingDraft(h, 'moved-since', personId: 'emma');
+      await h.store.removePerson('emma', only: {counted.id});
+      expect(await h.store.get(counted.id), isNull);
+      final kept = (await h.store.get(later.id))!;
+      expect(kept.personId, '', reason: 'kept, on the person\'s own ring');
+      expect(File(p.join(h.audioDir, later.audio)).existsSync(), isTrue);
+      expect(await h.store.people(), isEmpty);
+      await h.store.close();
+    });
+
+    testWidgets('S-1: Done with nothing in the box never says the words stay', (t) async {
+      final h = homeFolder(t);
+      await t.runAsync(() => _pendingDraft(h, 'no-words', status: WordsStatus.written));
+      await pumpHome(t, h);
+      await tap(t, 'to-review');
+      await tap(t, 'review-done');
+      expect(find.text(Strings.finishBodyNoWords), findsOneWidget);
+      expect(find.text(Strings.finishBody), findsNothing);
+      expect(Strings.wordsFor(UiLanguage.spanish).finishBodyNoWords, contains('No se escribió ninguna palabra'));
+    });
+
+    testWidgets('S-2: a Finish the store refuses leaves the blessing a draft in memory too: not shared', (t) async {
+      final h = homeFolder(t);
+      final b = await t.runAsync(() async {
+        final b = await _pendingDraft(h, 'refused', status: WordsStatus.written);
+        b.rawText = 'Words already here.';
+        await h.store.update(b);
+        final db = sql.sqlite3.open(h.dbPath);
+        db.execute("CREATE TRIGGER no_finish BEFORE UPDATE OF draft ON blessings WHEN NEW.draft = 0 BEGIN SELECT RAISE(ABORT, 'full'); END");
+        db.close();
+        return b;
+      });
+      await pumpHome(t, h, share: _Share());
+      await tap(t, 'to-review');
+      await tap(t, 'review-done');
+      await tap(t, 'finish-confirm');
+      expect(t.takeException(), isNull);
+      expect((await t.runAsync(() => h.store.get(b!.id)))!.draft, isTrue);
+      expect(find.byKey(const Key('read-share')), findsNothing, reason: 'still a draft: it cannot leave the phone');
+    });
+
+    testWidgets('S-3: Replace mine never puts back a recording let go while the question was up', (t) async {
+      final h = homeFolder(t);
+      final words = HeldTranscriber();
+      final mine = await t.runAsync(() async {
+        final b = await _pendingDraft(h, 'replace-me', status: WordsStatus.later);
+        b.draft = false;
+        await h.store.update(b);
+        return b;
+      });
+      final theirs = Blessing(
+        id: mine!.id,
+        title: 'Their copy',
+        from: 'Dad',
+        utc: mine.utc,
+        utcOffset: Duration.zero,
+        place: samplePlace,
+        rawText: 'Their words.',
+        firstText: 'Their words.',
+        language: 'en',
+        draft: false,
+      );
+      final share = _Share([IncomingFile(bytes: BlessingRecord.of(theirs).toFileBytes())]);
+      await pumpHome(t, h, transcriber: words, share: share);
+      expect(find.byKey(const Key('receive-replace')), findsOneWidget);
+      words.release('Words from my recording.');
+      await settle(t);
+      expect((await t.runAsync(() => h.store.get(mine.id)))!.audio, '', reason: 'let go with its words');
+      await tap(t, 'receive-replace');
+      final row = (await t.runAsync(() => h.store.get(mine.id)))!;
+      expect(row.audio, '', reason: 'never the name of a file that is gone');
+      expect(row.rawText, 'Their words.');
     });
   });
 

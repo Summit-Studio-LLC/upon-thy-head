@@ -657,7 +657,13 @@ class ReviewLayerState extends State<ReviewLayer> with WidgetsBindingObserver {
                     const SizedBox(height: 6),
                     // the audio rule: a recording whose words are still to come is kept (recovery.dart),
                     // as is one whose words are being written now (home_screen.dart, _finishReview)
-                    Text(widget.recordingKept?.call() ?? (widget.words == WordsState.later || widget.words == WordsState.writing) ? Strings.finishBodyLater : Strings.finishBody,
+                    Text(
+                        widget.recordingKept?.call() ?? (widget.words == WordsState.later || widget.words == WordsState.writing)
+                            ? Strings.finishBodyLater
+                            // nothing in the box: there are no words to stay
+                            : _words.text.trim().isEmpty
+                                ? Strings.finishBodyNoWords
+                                : Strings.finishBody,
                         style: sans(15, 22, p.ink2)),
                     const SizedBox(height: 20),
                     SheetButtons(

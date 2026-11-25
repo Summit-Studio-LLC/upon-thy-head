@@ -402,6 +402,7 @@ class Strings {
   static String get wordsLater => _w.wordsLater;
   static String get wordsLaterHere => _w.wordsLaterHere;
   static String get finishBodyLater => _w.finishBodyLater;
+  static String get finishBodyNoWords => _w.finishBodyNoWords;
   static String get modelTitle => _w.modelTitle;
   static String modelBody(int mb) => _w.modelBody(mb);
   static String get download => _w.download;
@@ -741,6 +742,7 @@ extension WordsCatalogue on Words {
         'wordsLater': wordsLater,
         'wordsLaterHere': wordsLaterHere,
         'finishBodyLater': finishBodyLater,
+        'finishBodyNoWords': finishBodyNoWords,
         'modelTitle': modelTitle,
         'modelBody': modelBody(60),
         'download': download,
@@ -1331,6 +1333,8 @@ class Words {
       'The words will be written on this phone once its one-time download is done. The recording is kept until then. You can also type them here.';
   /// The Done question, for a recording whose words are still to come: it is not erased (the audio rule).
   String get finishBodyLater => 'The recording stays on this phone until its words are written. Then it is erased.';
+  /// The Done question when the box is empty: nothing stays but the blessing's title and date.
+  String get finishBodyNoWords => 'The recording will be erased from this phone. No words were written from it.';
   /// Android's speech model (lib/record/words_model.dart): the first-run step, After Amen, Settings.
   String get modelTitle => 'Writing the words down';
   String modelBody(int mb) => 'A one-time download of $mb MB lets this phone write your blessings in words. Your voice never leaves the phone.';
@@ -2266,6 +2270,8 @@ class _Spanish implements Words {
       'Las palabras se escribirán en este teléfono cuando termine su descarga única. La grabación se guarda hasta entonces. También puedes escribirlas aquí.';
   @override
   String get finishBodyLater => 'La grabación se queda en este teléfono hasta que se escriban sus palabras. Después se borra.';
+  @override
+  String get finishBodyNoWords => 'La grabación se borrará de este teléfono. No se escribió ninguna palabra a partir de ella.';
   @override
   String get modelTitle => 'Escribir las palabras';
   @override

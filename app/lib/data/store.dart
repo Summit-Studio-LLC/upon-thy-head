@@ -48,7 +48,10 @@ abstract class BlessingStore {
 
   /// Removes the family member and every blessing on their ring, with their recordings, in one go.
   /// Nothing of anyone else's is touched.
-  Future<void> removePerson(String id);
+  ///
+  /// With [only], just those of theirs are removed; any other blessing on their ring (put there
+  /// after the removal was confirmed) is kept, on the person's own ring.
+  Future<void> removePerson(String id, {Set<String>? only});
 
   Future<Blessing?> get(String id);
 
@@ -517,14 +520,19 @@ class SqliteBlessingStore implements BlessingStore {
   }
 
   @override
-  Future<void> removePerson(String id) async {
+  Future<void> removePerson(String id, {Set<String>? only}) async {
     // never the person's own ring, whatever is asked
     if (id.isEmpty) return;
-    final rows = _db.select('SELECT id, audio FROM blessings WHERE person_id = ?', [id]);
+    final all = _db.select('SELECT id, audio FROM blessings WHERE person_id = ?', [id]);
+    final rows = [for (final r in all) if (only == null || only.contains(r['id'])) r];
+    final stay = [for (final r in all) if (only != null && !only.contains(r['id'])) r['id'] as String];
     for (final r in rows) {
       await _deleteNote(r['id'] as String);
     }
     _tx(_db, () {
+      for (final s in stay) {
+        _db.execute("UPDATE blessings SET person_id = '' WHERE id = ?", [s]);
+      }
       _db.execute('DELETE FROM blessings WHERE person_id = ?', [id]);
       _db.execute('DELETE FROM people WHERE id = ?', [id]);
     });
