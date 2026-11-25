@@ -112,7 +112,7 @@ Java_dev_summitstudio_uponthyhead_WhisperNative_resample(JNIEnv * env, jclass, j
 // The stretches of speech in [pcm] (16 kHz), as [start0, end0, start1, end1, …] in seconds,
 // unpadded: the Silero model with whisper.cpp's defaults (threshold 0.5, at least 250 ms of speech,
 // a stretch ends after 100 ms of silence, padded 30 ms), as whisper-vad-speech-segments gives them.
-// Null when the model cannot be loaded.
+// Null when the model cannot be loaded, or when the silence finder fails.
 JNIEXPORT jfloatArray JNICALL
 Java_dev_summitstudio_uponthyhead_WhisperNative_speech(JNIEnv * env, jclass, jstring jvad, jfloatArray jpcm, jint threads) {
     whisper_log_set(quiet_log, nullptr);
@@ -128,16 +128,20 @@ Java_dev_summitstudio_uponthyhead_WhisperNative_speech(JNIEnv * env, jclass, jst
     env->GetFloatArrayRegion(jpcm, 0, n, pcm.data());
     whisper_vad_params vp = whisper_vad_default_params();
     whisper_vad_segments * segs = whisper_vad_segments_from_samples(vctx, vp, pcm.data(), n);
-    std::vector<float> out;
-    if (segs) {
-        const int k = whisper_vad_segments_n_segments(segs);
-        for (int i = 0; i < k; i++) {
-            // whisper.cpp reports these in hundredths of a second
-            out.push_back(whisper_vad_segments_get_segment_t0(segs, i) / 100.0f);
-            out.push_back(whisper_vad_segments_get_segment_t1(segs, i) / 100.0f);
-        }
-        whisper_vad_free_segments(segs);
+    if (!segs) {
+        // A failed finder is not a silent clip. An empty array is "no speech", and that erases the recording.
+        LOGE("the silence finder failed");
+        whisper_vad_free(vctx);
+        return nullptr;
     }
+    std::vector<float> out;
+    const int k = whisper_vad_segments_n_segments(segs);
+    for (int i = 0; i < k; i++) {
+        // whisper.cpp reports these in hundredths of a second
+        out.push_back(whisper_vad_segments_get_segment_t0(segs, i) / 100.0f);
+        out.push_back(whisper_vad_segments_get_segment_t1(segs, i) / 100.0f);
+    }
+    whisper_vad_free_segments(segs);
     whisper_vad_free(vctx);
     jfloatArray r = env->NewFloatArray((jsize) out.size());
     env->SetFloatArrayRegion(r, 0, (jsize) out.size(), out.data());
