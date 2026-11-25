@@ -331,10 +331,13 @@ final class SegmentRecorder: NSObject, AVAudioRecorderDelegate {
 
   /// At launch: the recording that would have ended at [target] when the app was closed before Amen.
   /// Its parts on disk are joined into [target] and removed. A part that was never closed is read up
-  /// to its last whole frame. If there are no parts but [target] is there and plays (the app closed
-  /// after the parts were joined), that is the recording. Done with the file and its length in
-  /// seconds; nil when nothing was recorded (every file empty), after removing the empty parts. On a
-  /// failure everything is left on disk for the next launch.
+  /// to its last whole frame. If [target] already plays and is at least as long as those parts within
+  /// half a second (a finished join measures a little short of its parts), Amen finished and a kill
+  /// only left a later part behind: the parts are removed and [target] is kept. Parts that hold more
+  /// than that are joined again, so nothing already recorded is dropped. With no parts but a [target]
+  /// that plays, that is the recording. Done with the file and its length in seconds; nil when
+  /// nothing was recorded (every file empty), after removing the empty parts. On a failure everything
+  /// is left on disk for the next launch.
   static func recover(_ target: URL, _ done: @escaping (Result<(URL, Double)?, Error>) -> Void) {
     let fm = FileManager.default
     let parts = partsOnDisk(target)
@@ -346,7 +349,16 @@ final class SegmentRecorder: NSObject, AVAudioRecorderDelegate {
       try? fm.removeItem(at: target)
       return done(.success(nil))
     }
-    // a joined file from a join that was cut short is replaced by joining again
+    // A finished join is a little shorter than its parts. One at least that long is the whole
+    // recording; deleting it and joining the part left behind would replace the blessing with its
+    // last stretch. A join cut short does not play, so it falls through and is made again.
+    let have = heard.reduce(0.0) { $0 + seconds($1) }
+    let got = fm.fileExists(atPath: target.path) ? seconds(target) : 0
+    if got > 0, got + 0.5 >= have {
+      parts.forEach { try? fm.removeItem(at: $0) }
+      return done(.success((target, got)))
+    }
+    // a joined file from a join that was cut short, or one shorter than its parts, is replaced
     try? fm.removeItem(at: target)
     join(heard, into: target) { r in
       switch r {
