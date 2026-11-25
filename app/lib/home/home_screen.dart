@@ -468,7 +468,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _line = const [];
     final draft = _session.draft;
     if ((_stage == Stage.record || _stage == Stage.after) && draft != null) {
-      _engine.setBlessings([draft], focus: 0);
+      // placed again alone: where it lay on the ring would tell the first blessing's latitude
+      _placeDraft(draft);
     } else {
       if (_stage == Stage.changes) unawaited(_saveChanges());
       _stage = Stage.home;

@@ -336,7 +336,7 @@ void main() {
     expect(lights.single.id, isNot(earlier.id));
     expect(lights.single.dec, closeTo(lights.single.place.lat * deg, 1e-9), reason: 'the light still lies at the earlier blessing\'s latitude');
     expect(sky.line, isEmpty);
-  }, skip: true); // on with its fix in home_screen.dart (_hideBlessings)
+  });
 
   group('HOME-10: the review page\'s date sheet, and going back', () {
     void dismiss(WidgetTester t, Finder f) => t.binding.renderViews.first.owner!.semanticsOwner!.performAction(t.getSemantics(f).id, SemanticsAction.dismiss);
