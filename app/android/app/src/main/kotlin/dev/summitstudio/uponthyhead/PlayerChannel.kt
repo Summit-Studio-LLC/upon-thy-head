@@ -38,6 +38,9 @@ class PlayerChannel private constructor(context: Context) : MethodChannel.Method
 
     var channel: MethodChannel? = null
     private val audio = context.getSystemService(AudioManager::class.java)
+
+    /** A load error names the recording's file (its blessing's id): its text is for debug builds only. */
+    private val debuggable = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
     private var player: MediaPlayer? = null
     private var duration = 0.0
 
@@ -90,8 +93,9 @@ class PlayerChannel private constructor(context: Context) : MethodChannel.Method
                     duration = p.duration / 1000.0
                     result.success(duration)
                 } catch (e: Exception) {
-                    Log.e(TAG, "could not load: $e")
-                    result.error("load", e.toString(), null)
+                    val told = if (debuggable) e.toString() else e.javaClass.simpleName
+                    Log.e(TAG, "could not load: $told")
+                    result.error("load", told, null)
                 }
             }
             "play" -> {

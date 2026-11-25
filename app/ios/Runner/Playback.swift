@@ -48,7 +48,12 @@ enum Playback {
         player = p
         result(p.duration)
       } catch {
+        // the error can name the recording's file (its blessing's id): its text is for debug builds only
+        #if DEBUG
         result(FlutterError(code: "load", message: "\(error)", details: nil))
+        #else
+        result(FlutterError(code: "load", message: String(describing: type(of: error)), details: nil))
+        #endif
       }
     case "play":
       guard let p = player else { return result(false) }

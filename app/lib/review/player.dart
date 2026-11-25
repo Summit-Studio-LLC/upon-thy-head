@@ -83,7 +83,8 @@ class NativePlayer extends Player {
     try {
       _duration = (await _channel.invokeMethod<num>('load', {'path': path}))?.toDouble() ?? 0;
     } on PlatformException catch (e) {
-      debugPrint('player: ${e.code} ${e.message}');
+      // the message can name the recording's file (its blessing's id): debug builds only (rule 2)
+      debugPrint(kDebugMode ? 'player: ${e.code} ${e.message}' : 'player: ${e.code}');
       _duration = 0;
     }
     _changed();
