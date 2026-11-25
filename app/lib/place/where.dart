@@ -152,7 +152,8 @@ class BlessingPlace extends ChangeNotifier {
     final old = settings.place;
     if (old != null && old.lat == r.lat && old.lon == r.lon) return;
     await settings.setPlace(r);
-    debugPrint('place: near ${r.lat}, ${r.lon}');
+    // never where: the place blessings are given stays on the phone's own screens (rule 2)
+    debugPrint('place: kept');
     notifyListeners();
   }
 

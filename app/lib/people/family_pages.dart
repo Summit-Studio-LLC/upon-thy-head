@@ -29,6 +29,8 @@ class PersonLayer extends StatefulWidget {
     required this.onSave,
     this.countLine = '',
     this.blessings = 0,
+    this.leaving,
+    this.unfinished = 0,
     this.onRemove,
     this.keptBy = '',
     this.onMakeRing,
@@ -53,6 +55,12 @@ class PersonLayer extends StatefulWidget {
   /// For one being changed: their count line, and how many blessings are on their ring.
   final String countLine;
   final int blessings;
+
+  /// For the removal question: every blessing that leaves the phone with them (else [blessings]),
+  /// drafts and entries with no date yet included, and how many of those are not finished (they
+  /// never travel with a ring that is handed over, so the question says so).
+  final int? leaving;
+  final int unfinished;
   final VoidCallback onBack;
 
   /// Add (or Save) with the name as typed and the birth date, if any.
@@ -383,7 +391,9 @@ class PersonLayerState extends State<PersonLayer> {
             on: _removing && widget.on,
             barrier: true,
             title: Strings.removeTitle(person.name),
-            body: Strings.removeBody(person.name, widget.blessings),
+            body: [
+              Strings.removeBody(person.name, widget.leaving ?? widget.blessings),
+            ].join(' '),
             note: _removeNote,
             noteKey: const Key('remove-note'),
             dangerLabel: Strings.remove,

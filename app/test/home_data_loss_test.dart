@@ -1,0 +1,315 @@
+// The defect sweep of 2026-11-25, storage and home: each reproduction drives the real home screen
+// (test/home_harness.dart) and checks the SQLite row and the audio file, not only the screen.
+//
+//   flutter test test/home_data_loss_test.dart
+
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:upon_thy_head/data/blessing.dart';
+import 'package:upon_thy_head/data/samples.dart';
+import 'package:upon_thy_head/people/family.dart';
+import 'package:upon_thy_head/people/person.dart';
+import 'package:upon_thy_head/share/blessing_file.dart';
+import 'package:upon_thy_head/share/link_crypto.dart';
+import 'package:upon_thy_head/share/link_service.dart';
+import 'package:upon_thy_head/share/links.dart';
+import 'package:upon_thy_head/share/share.dart';
+import 'package:upon_thy_head/widgets/fade.dart';
+
+import 'home_harness.dart';
+import 'support/node_crypto.dart';
+
+Finder _field(String key) => find.descendant(of: find.byKey(Key(key)), matching: find.byType(EditableText));
+Finder _words() => _field('review-words');
+
+bool _stage(WidgetTester t, String name) => t.widget<Fade>(find.byKey(Key('stage-$name'))).on;
+
+/// A recording saved before its words were written (as after Amen, with the app closed), its file
+/// on the phone.
+Future<Blessing> _pendingDraft(Home h, String id, {String title = 'Before the surgery', Ownership ownership = Ownership.forMe, String personId = '', WordsStatus status = WordsStatus.pending}) async {
+  final b = Blessing(
+    id: id,
+    title: title,
+    from: 'Dad',
+    utc: DateTime.utc(2026, 11, 20, 18),
+    utcOffset: Duration.zero,
+    place: samplePlace,
+    rawText: '',
+    firstText: '',
+    language: 'en',
+    draft: true,
+    audio: '$id.m4a',
+    wordsStatus: status,
+    ownership: ownership,
+    personId: personId,
+  );
+  File(p.join(h.audioDir, b.audio)).writeAsBytesSync(const [1, 2, 3]);
+  await h.store.create(b);
+  return b;
+}
+
+class _Share implements ShareApi {
+  _Share([this.waiting = const []]);
+  final List<IncomingFile> waiting;
+  void Function(IncomingFile)? incoming;
+  @override
+  Future<void> text(String text, String subject) async {}
+  @override
+  Future<void> pdf(Map<String, Object> pdf) async {}
+  @override
+  Future<bool> file(String fileName, Uint8List bytes, String title) async => false;
+  @override
+  Future<bool> link(String url, String title) async => false;
+  @override
+  Future<List<IncomingFile>> receiving(void Function(IncomingFile) onIncoming) async {
+    incoming = onIncoming;
+    return waiting;
+  }
+
+  @override
+  Future<void> dismiss() async {}
+  @override
+  Future<void> clean() async {}
+}
+
+/// The link service in memory, its reads held until the test lets them go.
+class _HeldService implements LinkService {
+  final Map<String, Uint8List> copies = {};
+  final List<Completer<void>> reads = [];
+  var _n = 0;
+  @override
+  Future<CreateResult> create(Uint8List locked) async {
+    final id = 'L${(_n++).toString().padLeft(21, '0')}';
+    copies[id] = locked;
+    return Created(id: id, expires: DateTime.utc(2026, 12, 16), stop: 'T' * 43);
+  }
+
+  @override
+  Future<ReadResult> read(String id) async {
+    final c = Completer<void>();
+    reads.add(c);
+    await c.future;
+    return ReadCopy(copies[id]!);
+  }
+
+  @override
+  Future<StopResult> stop(String id, String stopToken) async => StopResult.stopped;
+}
+
+/// Everything printed while [body] runs.
+Future<List<String>> _printed(Future<void> Function() body) async {
+  final lines = <String>[];
+  final was = debugPrint;
+  debugPrint = (String? m, {int? wrapWidth}) => lines.add(m ?? '');
+  try {
+    await body();
+  } finally {
+    debugPrint = was;
+  }
+  return lines;
+}
+
+void main() {
+  testWidgets('STORE-1 / HOME-1: an undated entry reopened from the badge keeps its words, and Back keeps the row', (t) async {
+    final h = homeFolder(t);
+    await pumpHome(t, h);
+    await tap(t, 'new');
+    await tap(t, 'enter-past');
+    await t.enterText(_words(), 'I bless you with peace.');
+    await settle(t, frames: 60);
+    await tap(t, 'review-back');
+    final saved = await t.runAsync(() => h.store.list());
+    expect(saved!.single.rawText, 'I bless you with peace.', reason: 'autosave wrote the words');
+    await tap(t, 'to-review');
+    expect(t.widget<EditableText>(_words()).controller.text, 'I bless you with peace.', reason: 'the badge reopens what was typed');
+    await tap(t, 'review-back');
+    final after = await t.runAsync(() => h.store.list());
+    expect(after, hasLength(1), reason: 'Back must not delete the entry');
+    expect(after!.single.rawText, 'I bless you with peace.');
+    expect(after.single.draft, isTrue);
+  });
+
+  group('STORE-2: Finish while the words are still being written', () {
+    testWidgets('the recording is kept until the words come, then erased; the words are saved', (t) async {
+      final h = homeFolder(t);
+      final words = HeldTranscriber();
+      final b = await t.runAsync(() => _pendingDraft(h, 'pending-1'));
+      final file = File(p.join(h.audioDir, b!.audio));
+      await pumpHome(t, h, transcriber: words);
+      expect(words.waiting, isNotEmpty, reason: 'the launch is writing its words');
+      await tap(t, 'to-review');
+      await tap(t, 'review-done');
+      await tap(t, 'finish-confirm');
+      final row = (await t.runAsync(() => h.store.get(b.id)))!;
+      expect(row.draft, isFalse, reason: 'finished');
+      expect(file.existsSync(), isTrue, reason: 'the recording is all there is of it until the words come');
+      expect(row.audio, b.audio);
+      words.release('I bless you that the surgeons will be guided.');
+      await settle(t);
+      final done = (await t.runAsync(() => h.store.get(b.id)))!;
+      expect(done.rawText, 'I bless you that the surgeons will be guided.');
+      expect(done.wordsStatus, WordsStatus.written);
+      expect(done.audio, '', reason: 'erased once its words are written, as at Done');
+      expect(file.existsSync(), isFalse);
+    });
+
+    testWidgets('closed before they come: the next launch writes them from the kept recording, then erases it', (t) async {
+      final h = homeFolder(t);
+      final b = await t.runAsync(() => _pendingDraft(h, 'pending-2'));
+      final file = File(p.join(h.audioDir, b!.audio));
+      await pumpHome(t, h, transcriber: HeldTranscriber());
+      await tap(t, 'to-review');
+      await tap(t, 'review-done');
+      await tap(t, 'finish-confirm');
+      expect(file.existsSync(), isTrue, reason: 'never both the words and the recording gone');
+      // the app is closed; the next launch can write the words
+      await t.pumpWidget(const SizedBox());
+      final next = HeldTranscriber();
+      await pumpHome(t, h, transcriber: next);
+      expect(next.asked, [file.path], reason: 'the kept recording is given to the phone again');
+      next.release('Words from the kept recording.');
+      await settle(t);
+      final row = (await t.runAsync(() => h.store.get(b.id)))!;
+      expect((row.rawText, row.draft, row.audio, row.wordsStatus), ('Words from the kept recording.', false, '', WordsStatus.written));
+      expect(file.existsSync(), isFalse);
+    });
+  });
+
+  testWidgets('STORE-5: the launch\'s words never write back a title changed meanwhile (to pass along)', (t) async {
+    final h = homeFolder(t);
+    final words = HeldTranscriber();
+    final b = await t.runAsync(() => _pendingDraft(h, 'passing-1', title: 'Old title', ownership: Ownership.passingOn));
+    await pumpHome(t, h, transcriber: words);
+    await tap(t, 'to-review');
+    await t.enterText(_field('review-title'), 'New title');
+    await settle(t, frames: 60);
+    await tap(t, 'review-back');
+    expect((await t.runAsync(() => h.store.get(b!.id)))!.title, 'New title', reason: 'saved');
+    words.release('Words for the one passed along.');
+    await settle(t);
+    final row = (await t.runAsync(() => h.store.get(b!.id)))!;
+    expect(row.title, 'New title', reason: 'the old title must not return');
+    expect(row.rawText, 'Words for the one passed along.');
+  });
+
+  testWidgets('REC-6: the launch\'s words never write back a title changed on another ring\'s copy', (t) async {
+    final h = homeFolder(t);
+    final words = HeldTranscriber();
+    final emma = Person(id: 'emma', name: 'Emma', created: DateTime.utc(2026, 11, 1));
+    await t.runAsync(() => h.store.addPerson(emma));
+    final b = await t.runAsync(() => _pendingDraft(h, 'emma-1', title: 'Old title', personId: emma.id));
+    await pumpHome(t, h, transcriber: words);
+    expect(words.waiting, isNotEmpty);
+    // Emma's sky: her ring read again, a copy of its own
+    await tap(t, 'sky-switch-glass');
+    await tap(t, 'pull-down-${SkyMenu.person(emma.id)}');
+    await tap(t, 'to-review');
+    await t.enterText(_field('review-title'), 'New title');
+    await settle(t, frames: 60);
+    await tap(t, 'review-back');
+    words.release('Words for Emma.');
+    await settle(t);
+    final row = (await t.runAsync(() => h.store.get(b!.id)))!;
+    expect(row.title, 'New title');
+    expect(row.rawText, 'Words for Emma.');
+  });
+
+  testWidgets('HOME-4: words kept for later never move a draft back to the ring it was moved from', (t) async {
+    final h = homeFolder(t);
+    final words = HeldTranscriber();
+    final emma = Person(id: 'emma', name: 'Emma', created: DateTime.utc(2026, 11, 1));
+    final james = Person(id: 'james', name: 'James', created: DateTime.utc(2026, 11, 2));
+    await t.runAsync(() async {
+      await h.store.addPerson(emma);
+      await h.store.addPerson(james);
+    });
+    final b = await t.runAsync(() => _pendingDraft(h, 'later-1', personId: emma.id, status: WordsStatus.later));
+    await pumpHome(t, h, transcriber: words);
+    expect(words.waiting, isNotEmpty, reason: 'the kept recording is given to the phone at launch');
+    await tap(t, 'sky-switch-glass');
+    await tap(t, 'pull-down-${SkyMenu.person(emma.id)}');
+    await tap(t, 'to-review');
+    await tap(t, 'review-person-${james.id}');
+    await settle(t, frames: 60);
+    await tap(t, 'review-back');
+    expect((await t.runAsync(() => h.store.get(b!.id)))!.personId, james.id, reason: 'moved and saved');
+    words.release('Words for James.');
+    await settle(t);
+    final row = (await t.runAsync(() => h.store.get(b!.id)))!;
+    expect(row.personId, james.id, reason: 'it stays on James\'s ring');
+    expect(row.rawText, 'Words for James.');
+  });
+
+  testWidgets('HOME-3 / SHARE-3: removing a family member counts and names every blessing that leaves', (t) async {
+    final h = homeFolder(t);
+    final emma = Person(id: 'emma', name: 'Emma', created: DateTime.utc(2026, 11, 1));
+    final finished = sampleBlessings().firstWhere((b) => b.id == 'surgery')
+      ..draft = false
+      ..personId = emma.id;
+    final entry = enteredBlessing(DateTime(2026, 11, 24), place: samplePlace, personId: emma.id)..rawText = 'Words typed from the old letter.';
+    await t.runAsync(() async {
+      await h.store.addPerson(emma);
+      await h.store.create(finished);
+      await h.store.create(entry);
+    });
+    await pumpHome(t, h);
+    await tap(t, 'sky-switch-glass');
+    await tap(t, 'pull-down-${SkyMenu.manage}');
+    await tap(t, 'family-row-${emma.id}');
+    await t.ensureVisible(find.byKey(const Key('person-remove')));
+    await settle(t);
+    await tap(t, 'person-remove');
+    final body = find.descendant(of: find.byKey(const Key('remove-sheet')), matching: find.textContaining('leave'));
+    final text = t.widget<Text>(body.first).data!;
+    expect(text, startsWith('Two blessings leave this phone with Emma'), reason: 'the draft with no date is removed too');
+    await tap(t, 'remove-confirm');
+    expect(await t.runAsync(() => h.store.count()), 0, reason: 'what was said is what left');
+  });
+
+  testWidgets('SHARE-5: a link fetched slowly never takes the recording\'s controls away', (t) async {
+    final h = homeFolder(t);
+    final service = _HeldService();
+    final links = Links(store: h.store, crypto: NodeLinkCrypto(), secrets: MemorySecrets(), service: service);
+    final mine = sampleBlessings().firstWhere((b) => b.id == 'surgery')..draft = false;
+    final url = await t.runAsync(() async {
+      await h.store.create(mine);
+      return ((await links.make(mine)) as Made).url;
+    });
+    final share = _Share();
+    await pumpHome(t, h, share: share, links: links);
+    // the link arrives on the sky; its fetch is held
+    share.incoming!(IncomingFile(link: url!));
+    await settle(t);
+    expect(service.reads, hasLength(1));
+    await tap(t, 'new');
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1000)));
+    await settle(t);
+    await tap(t, 'begin');
+    expect(_stage(t, 'record'), isTrue, reason: 'recording');
+    service.reads.single.complete();
+    await settle(t);
+    expect(_stage(t, 'record'), isTrue, reason: 'the recording\'s controls stay');
+    expect(_stage(t, 'read'), isFalse, reason: 'no reading page over a recording');
+  });
+
+  testWidgets('SHARE-6: a failed import prints nothing of the blessing', (t) async {
+    final h = homeFolder(t);
+    final b = sampleBlessings().firstWhere((b) => b.id == 'surgery')..draft = false;
+    final share = _Share([IncomingFile(bytes: BlessingRecord.of(b).toFileBytes())]);
+    await pumpHome(t, h, share: share);
+    expect(find.byKey(const Key('receive-keep')), findsOneWidget, reason: 'a new one, offered to keep');
+    // the same blessing reaches the store another way before Keep
+    await t.runAsync(() => h.store.create(b));
+    final lines = await _printed(() => tap(t, 'receive-keep'));
+    final all = lines.join('\n');
+    expect(all, contains('receive'), reason: 'the failure is still logged');
+    for (final secret in [b.title, b.from, b.rawText.substring(0, 20)]) {
+      expect(all, isNot(contains(secret)), reason: 'logged: $secret');
+    }
+  });
+}

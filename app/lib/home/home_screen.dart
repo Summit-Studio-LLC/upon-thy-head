@@ -33,6 +33,7 @@ import '../read/read_screen.dart';
 import '../record/after_screen.dart';
 import '../record/record_screen.dart';
 import '../record/recovered_sheet.dart';
+import '../data/quiet.dart';
 import '../record/recovery.dart';
 import '../record/session.dart';
 import '../record/android_words.dart';
@@ -539,7 +540,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _recovered = r.recovered;
     } catch (e) {
       // whatever it found, the app starts
-      debugPrint('recovery: $e');
+      debugPrint('recovery: ${quiet(e)}');
     }
     try {
       _passing = await _store.list(ownership: Ownership.passingOn);
@@ -550,7 +551,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     try {
       people = await _store.people();
     } catch (e) {
-      debugPrint('family: $e');
+      debugPrint('family: ${quiet(e)}');
     }
     _family = Family(people, onRings);
     // an entry opened and left with nothing in it (the app closed on it) is not kept
@@ -604,7 +605,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     try {
       all = waitingOrder(await _store.list());
     } catch (e) {
-      return debugPrint('words: $e');
+      return debugPrint('words: ${quiet(e)}');
     }
     if (Phone.android) {
       // the places kept for recordings no longer on the phone
@@ -626,36 +627,93 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
       if (!needsWords(stored, audioOnPhone: true)) continue;
       if (!mounted) return;
-      // the one in the sky, so the review page and the caption see the words arrive
-      final b = _blessings.firstWhere((x) => x.id == stored.id, orElse: () => stored);
-      setState(() => _writing[b.id] = WordsState.writing);
+      // the review page and the caption see the words arrive (_writing, and every copy here)
+      setState(() => _writing[stored.id] = WordsState.writing);
       var state = WordsState.failed;
+      var words = '';
       try {
         await RecordSession.debugHoldWords();
-        final t = await _transcriber.transcribe(path, SpeechLanguage.fromCode(b.language));
+        final t = await _transcriber.transcribe(path, SpeechLanguage.fromCode(stored.language));
         state = t.later ? WordsState.later : t.unavailable ? WordsState.unavailable : WordsState.done;
-        if (state == WordsState.done && b.rawText.trim().isEmpty) {
-          b
-            ..rawText = t.text
-            ..firstText = t.text;
-        }
+        if (state == WordsState.done) words = t.text;
       } catch (e) {
-        debugPrint('words: ${b.id}: $e');
+        debugPrint('words: ${stored.id}: ${quiet(e)}');
       }
-      b.wordsStatus = _statusOf(state);
-      try {
-        await _store.update(b);
-        debugPrint('words: wrote ${b.id} (${b.wordsStatus.code}, ${b.rawText.length} characters)');
-      } on StateError {
-        // deleted while the words were being written
+      final live = _liveOf(stored);
+      if (!live.draft && keepsRecording(live)) {
+        // finished while they were being written: its recording was kept for them (_finishReview).
+        // Not written: it stays kept, and they are tried again at the next launch.
+        if (state != WordsState.done) {
+          if (mounted) setState(() => _writing.remove(stored.id));
+          continue;
+        }
+        if (await _takeWords(stored.id, words, WordsStatus.written)) await _eraseAudio(live);
+      } else if (await _takeWords(stored.id, words, _statusOf(state))) {
+        // (false: deleted while the words were being written)
+        debugPrint('words: wrote ${stored.id} (${_statusOf(state).code})');
       }
       if (!mounted) return;
-      setState(() => _writing[b.id] = state);
+      setState(() => _writing[stored.id] = state);
     }
   }
 
   /// Ids being tried again now, so the launch and the review page do not try the same one twice.
   final Set<String> _retrying = {};
+
+  /// Every copy of blessing [id] held here: the sky's, those to pass along, the rings', the page
+  /// being shown and the one just recorded. A page may be editing any of them.
+  Iterable<Blessing> _copiesOf(String id) {
+    final open = _stage == Stage.review || _stage == Stage.changes;
+    return Set<Blessing>.identity()
+      ..addAll([
+        for (final b in [
+          ..._blessings,
+          ..._passing,
+          ..._family.unplaced,
+          for (final r in ['', for (final p in _family.people) p.id]) ..._family.on(r),
+          if (open) ?_reviewing,
+          if (open) ?_changing,
+          ?_aside,
+          ?_session.draft,
+        ])
+          if (b.id == id) b,
+      ]);
+  }
+
+  /// The copy of [stored] as it is now: the one on the review page, else any held here.
+  Blessing _liveOf(Blessing stored) {
+    final r = _reviewing;
+    if (r != null && r.id == stored.id && (_stage == Stage.review || _stage == Stage.changes)) return r;
+    return _copiesOf(stored.id).firstOrNull ?? stored;
+  }
+
+  /// Words written from the recording of [id], once the phone is done (which can take minutes):
+  /// onto its row as it stands now, only the words and their state, so nothing changed meanwhile
+  /// (the title, whose it is, its ring) is written back from the copy read when the writing began;
+  /// and onto every copy held here, so whichever is saved next carries them. Typed words stand:
+  /// [words] fill only an empty box, and are kept beneath as the first writing. False when the
+  /// blessing was deleted meanwhile.
+  Future<bool> _takeWords(String id, String words, WordsStatus status) async {
+    try {
+      await _store.writeWords(id, words: words, status: status);
+    } on StateError {
+      return false;
+    }
+    for (final b in _copiesOf(id)) {
+      if (b.rawText.trim().isEmpty) b.rawText = words;
+      if (b.firstText.isEmpty) b.firstText = words;
+      b.wordsStatus = status;
+    }
+    return true;
+  }
+
+  /// The recording of [b] erased, on its row and every copy held here.
+  Future<void> _eraseAudio(Blessing b) async {
+    await _store.eraseAudio(b);
+    for (final c in _copiesOf(b.id)) {
+      c.audio = '';
+    }
+  }
 
   /// A draft whose words could not be written on this phone ("The recording stays here until they
   /// can be"): tried again, quietly, now that the phone may be able to write its language. Nothing
@@ -664,29 +722,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final path = _audioOf(stored);
     if (path == null || !couldTryWordsAgain(stored, audioOnPhone: true) || !_retrying.add(stored.id)) return;
     try {
-      final b = _blessings.firstWhere((x) => x.id == stored.id, orElse: () => stored);
       final Transcript t;
       try {
-        t = await _transcriber.transcribe(path, SpeechLanguage.fromCode(b.language));
+        t = await _transcriber.transcribe(path, SpeechLanguage.fromCode(stored.language));
       } catch (e) {
-        return debugPrint('words: again ${b.id}: $e');
+        return debugPrint('words: again ${stored.id}: ${quiet(e)}');
       }
-      if (t.unavailable || t.later) return debugPrint('words: ${b.id} still cannot be written here');
+      if (t.unavailable || t.later) return debugPrint('words: ${stored.id} still cannot be written here');
       // typed in meanwhile: the person's words stand
-      if (b.rawText.trim().isNotEmpty) return;
-      b
-        ..rawText = t.text
-        ..firstText = t.text
-        ..wordsStatus = WordsStatus.written;
-      try {
-        await _store.update(b);
-        debugPrint('words: wrote ${b.id} on trying again (${b.rawText.length} characters)');
-      } on StateError {
-        return; // deleted meanwhile
-      }
+      if (_liveOf(stored).rawText.trim().isNotEmpty) return;
+      if (!await _takeWords(stored.id, t.text, WordsStatus.written)) return; // deleted meanwhile
+      debugPrint('words: wrote ${stored.id} on trying again');
       if (!mounted) return;
-      final reviewing = identical(_reviewing, b) && _stage == Stage.review;
-      setState(() => _writing[b.id] = WordsState.done);
+      final reviewing = _reviewing?.id == stored.id && _stage == Stage.review;
+      setState(() => _writing[stored.id] = WordsState.done);
       if (reviewing) _reviewKey.currentState?.wordsArrived();
     } finally {
       _retrying.remove(stored.id);
@@ -706,38 +755,38 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<void> _writeLaterWords(Blessing stored) async {
     final path = _audioOf(stored);
     if (path == null || !wordsDueFromRecording(stored, audioOnPhone: true) || !_retrying.add(stored.id)) return;
+    // the blessing just recorded, finished while its session still writes its words: the session's
+    // writing takes them (_writeWords)
+    if (stored.id == _session.draft?.id && _session.wordsState == WordsState.writing) {
+      _retrying.remove(stored.id);
+      return;
+    }
     try {
-      final b = [..._blessings, ..._passing].firstWhere((x) => x.id == stored.id, orElse: () => stored);
       final Transcript t;
-      // Android with the model here: the page shows the words being written, piece by piece
-      final able = Phone.android && WordsModel.instance.status.ready;
-      if (able && mounted) setState(() => _writing[b.id] = WordsState.writing);
+      // the page shows the words being written: Android with the model here (piece by piece), and
+      // the iPhone, whose speech always answers
+      final able = !Phone.android || WordsModel.instance.status.ready;
+      if (able && mounted) setState(() => _writing[stored.id] = WordsState.writing);
       try {
-        t = await _transcriber.transcribe(path, SpeechLanguage.fromCode(b.language));
+        t = await _transcriber.transcribe(path, SpeechLanguage.fromCode(stored.language));
       } catch (e) {
-        if (able && mounted) setState(() => _writing.remove(b.id));
-        return debugPrint('words: later ${b.id}: $e');
+        if (able && mounted) setState(() => _writing.remove(stored.id));
+        return debugPrint('words: later ${stored.id}: ${quiet(e)}');
       }
       if (t.later || t.unavailable) {
-        if (able && mounted) setState(() => _writing.remove(b.id));
+        if (able && mounted) setState(() => _writing.remove(stored.id));
         return;
       }
+      // as it is now, not as it was when the writing began (moved to another ring, finished, typed in)
+      final b = _liveOf(stored);
       final typed = b.rawText.trim().isNotEmpty;
-      final erase = takeLaterWords(b, t.text);
-      // the blessing just recorded is held by its session as a copy of its own: the page after Amen
-      // and its review read that one, so it takes the words too
-      final draft = _session.draft;
-      if (draft != null && draft.id == b.id && !identical(draft, b)) takeLaterWords(draft, t.text);
-      try {
-        await _store.update(b);
-        if (erase) await _store.eraseAudio(b);
-        debugPrint('words: wrote ${b.id} from its kept recording (${t.text.length} characters, typed: $typed)');
-      } on StateError {
-        return; // deleted meanwhile
-      }
+      if (!await _takeWords(stored.id, t.text, WordsStatus.written)) return; // deleted meanwhile
+      // its review already finished: the recording goes now, as it would have at Done
+      if (!b.draft) await _eraseAudio(b);
+      debugPrint('words: wrote ${stored.id} from its kept recording (typed: $typed)');
       if (!mounted) return;
-      final reviewing = identical(_reviewing, b) && _stage == Stage.review;
-      setState(() => _writing[b.id] = WordsState.done);
+      final reviewing = _reviewing?.id == stored.id && _stage == Stage.review;
+      setState(() => _writing[stored.id] = WordsState.done);
       if (reviewing && !typed) _reviewKey.currentState?.wordsArrived();
     } finally {
       _retrying.remove(stored.id);
@@ -1031,6 +1080,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _writeWords(RecordSession session, Blessing draft) async {
     await session.transcribe();
+    // finished (Done, Finish) while they were being written: its recording was kept for them
+    // (_finishReview). Written now: they join it as kept words do, and the recording goes. Not
+    // written: it stays kept, and they are tried again at the next launch.
+    if (!draft.draft && keepsRecording(draft)) {
+      if (session.wordsState != WordsState.done) return;
+      if (!await _takeWords(draft.id, session.words, WordsStatus.written)) return;
+      await _eraseAudio(draft);
+      if (mounted) setState(() {});
+      return;
+    }
     draft.wordsStatus = _statusOf(session.wordsState);
     if (session.wordsState == WordsState.done) {
       draft
@@ -1167,8 +1226,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (b == null) return;
     final arriving = b.entered && b.draft && b.placed && _reviewFrom == Stage.home;
     b.draft = false;
+    // words still being written from the recording: never both lost if the app closes before they
+    // come. The recording is kept for them, as for a recording waiting for the phone to write them,
+    // and erased once they are written (_writeWords now, else _writeLaterWords at the next launch).
+    if (b.wordsStatus == WordsStatus.pending && _audioOf(b) != null) b.wordsStatus = WordsStatus.later;
     await _saveReview();
-    if (!keepsRecording(b)) await _store.eraseAudio(b);
+    if (!keepsRecording(b)) await _eraseAudio(b);
     if (!mounted) return;
     if (arriving) return _entryArrives(b);
     if (identical(b, _aside) && _reviewFrom == Stage.home) _readFrom = Stage.home;
@@ -1188,7 +1251,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _engine.show?.stop();
     final b = enteredBlessing(DateTime.now(), place: _where?.place ?? saltLakeTemple, personId: person);
     await _store.create(b);
-    await _reloadFamily();
+    // the rings hold this same entry, so the badge reopens what is typed into it
+    await _reloadFamily(live: b);
     if (!mounted || _locked) return;
     // the sky as it was, without the recording's new light; the entry has none until it has a date
     _setBlessings(_blessings, focus: _homeFocus);
@@ -1231,7 +1295,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _dropEntry(Blessing b) async {
     try {
-      await _store.delete(b.id);
+      // only an entry empty as it is saved: a copy read before anything was typed is never the
+      // reason its words are deleted
+      final saved = await _store.get(b.id);
+      if (saved != null && isEmptyEntry(saved)) await _store.delete(b.id);
     } catch (_) {}
     await _reloadFamily();
     if (mounted) setState(() {});
@@ -1452,7 +1519,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         place != null ? _shortcut = place : _inbox.add(f);
       }
     } catch (e) {
-      debugPrint('receive: $e');
+      debugPrint('receive: ${quiet(e)}');
     }
     _arrivalsOpen = true;
     if (mounted) setState(() {});
@@ -1506,13 +1573,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     try {
       a = await _arrivalOf(f);
     } catch (e) {
-      a = ArrivalUnreadable('$e');
+      a = ArrivalUnreadable(quiet(e));
     }
     _arrivalBusy = false;
     if (!mounted) return;
     if (a is ArrivalUnreadable) debugPrint('receive: ${a.why}');
-    // locked meanwhile: it waits for the next unlock
-    if (_locked) {
+    // locked meanwhile, or a recording begun, a page opened for editing: it waits until it may show
+    // (the next unlock, the sky again), read again then
+    if (!_arrivalMayShow) {
       _inbox.insert(0, f);
       return setState(() {});
     }
@@ -1609,7 +1677,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         // a ring handed over: each new one joins the person's own ring by its date
         setState(() => _ringBusy = true);
         final kept = await keepRing(_store, a, place: _where?.place ?? saltLakeTemple);
-        debugPrint('receive: kept ${kept.length} of a ring');
+        debugPrint('receive: kept a ring');
         _ringBusy = false;
         // the person's own sky, turned to the newest of those just kept
         await _switchSky('', focusId: kept.isEmpty ? null : kept.last);
@@ -1626,7 +1694,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         id = mine.id;
       }
     } catch (e) {
-      debugPrint('receive: $e');
+      debugPrint('receive: ${quiet(e)}');
     }
     if (id != null && mounted) await _openReceived(id);
   }
@@ -1925,7 +1993,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     try {
       a = await _arrivalOf(f);
     } catch (e) {
-      a = ArrivalUnreadable('$e');
+      a = ArrivalUnreadable(quiet(e));
     }
     if (!mounted) return;
     if (a is! ArrivalNew) {
@@ -1960,7 +2028,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     try {
       await _store.create(b);
     } catch (e) {
-      debugPrint('first run: could not keep the shared blessing: $e');
+      debugPrint('first run: could not keep the shared blessing: ${quiet(e)}');
     }
     await _lock.recheck();
     await _settings?.setFirstRun(FirstRun.rest);
@@ -2011,12 +2079,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   // ---- family members: a sky for each (people/) ----
 
-  /// The family members and every ring, read again from the store.
-  Future<void> _reloadFamily() async {
+  /// The family members and every ring, read again from the store. The blessing on the review page
+  /// (or [live], about to be) stays the same object in them, so the badge and the rings hold what
+  /// is typed into it, never an older copy of its row.
+  Future<void> _reloadFamily({Blessing? live}) async {
+    final open = live ?? (_stage == Stage.review || _stage == Stage.changes ? _reviewing : null);
     try {
-      _family = Family(await _store.people(), await _store.list(ownership: Ownership.forMe));
+      final list = await _store.list(ownership: Ownership.forMe);
+      _family = Family(await _store.people(), [for (final b in list) open != null && b.id == open.id ? open : b]);
     } catch (e) {
-      debugPrint('family: $e');
+      debugPrint('family: ${quiet(e)}');
     }
   }
 
@@ -2121,7 +2193,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       try {
         await _store.addPerson(p);
       } catch (e) {
-        return debugPrint('family: $e');
+        return debugPrint('family: ${quiet(e)}');
       }
       debugPrint('family: added ${p.id}');
       return _switchSky(p.id);
@@ -2132,7 +2204,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ..born = born;
       await _store.updatePerson(p);
     } catch (e) {
-      debugPrint('family: $e');
+      debugPrint('family: ${quiet(e)}');
     }
     await _reloadFamily();
     if (!mounted) return;
@@ -2155,7 +2227,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
     }
     await _store.removePerson(p.id);
-    debugPrint('family: removed ${p.id} with ${theirs.length} blessings');
+    debugPrint('family: removed ${p.id}');
     await _reloadFamily();
     if (!mounted) return true;
     if (_ring == p.id) {
@@ -2166,6 +2238,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     setState(() => _stage = Stage.family);
     return true;
   }
+
+  /// Every blessing removed with family member [id] (the store removes all of theirs): those on
+  /// their ring, and entries still being written with no date yet.
+  List<Blessing> _leavingWith(String id) => [..._family.on(id), ..._family.unplaced.where((b) => b.personId == id)];
 
   /// The family member's whole ring as one link (share/ring_file.dart), kept by [keptBy].
   Future<MakeResult> _makeRing(String keptBy) async {
@@ -2184,7 +2260,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     try {
       await _store.updatePerson(handed);
     } catch (e) {
-      debugPrint('family: $e');
+      debugPrint('family: ${quiet(e)}');
     }
     await _reloadFamily();
     if (!mounted) return;
@@ -2661,6 +2737,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           person: _editing,
                           countLine: _editing == null ? '' : countLine(_family.on(_editing!.id)),
                           blessings: _editing == null ? 0 : _family.on(_editing!.id).length,
+                          // the removal question: every blessing that leaves with them (the store
+                          // removes all of theirs), and those not finished, which never travel with a ring
+                          leaving: _editing == null ? 0 : _leavingWith(_editing!.id).length,
+                          unfinished: _editing == null ? 0 : _leavingWith(_editing!.id).where((b) => b.draft).length,
                           onBack: _closePerson,
                           onSave: (name, born) => unawaited(_savePerson(name, born)),
                           onRemove: _removePerson,

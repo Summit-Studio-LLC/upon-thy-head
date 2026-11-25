@@ -41,6 +41,12 @@ abstract class BlessingStore {
   /// Writes every field of [b] over the stored one and sets [Blessing.updated] to now.
   Future<void> update(Blessing b);
 
+  /// Words written from its recording, onto the row as it stands: [words] fill the words only
+  /// where none are saved (typed words stand) and are kept as the first writing if there is none
+  /// yet; the state is [status]. No other field is touched, so a copy read before the writing
+  /// began (which can take minutes) never writes back an older title, ring or draft.
+  Future<void> writeWords(String id, {required String words, required WordsStatus status});
+
   /// Removes the blessing and its recording.
   Future<void> delete(String id);
 
@@ -51,7 +57,7 @@ abstract class BlessingStore {
   Future<List<String>> allTags();
 
   /// Erase the recording and forget it, keeping the words. The review step calls this when the
-  /// person has finished reviewing.
+  /// person has finished reviewing. Only the recording is written to the row.
   Future<void> eraseAudio(Blessing b);
 
   /// Every link made on this phone, newest first. A link outlives its blessing (one passed along
@@ -434,6 +440,16 @@ class SqliteBlessingStore implements BlessingStore {
   }
 
   @override
+  Future<void> writeWords(String id, {required String words, required WordsStatus status}) async {
+    _db.execute(
+      "UPDATE blessings SET raw_text = CASE WHEN trim(raw_text) = '' THEN ? ELSE raw_text END, "
+      "first_text = CASE WHEN first_text = '' THEN ? ELSE first_text END, words_state = ?, updated_at_ms = ? WHERE id = ?",
+      [words, words, status.code, DateTime.now().toUtc().millisecondsSinceEpoch, id],
+    );
+    if (_db.updatedRows != 1) throw StateError('No blessing $id to write words to');
+  }
+
+  @override
   Future<List<Person>> people() async => [
         for (final r in _db.select('SELECT * FROM people ORDER BY created_at_ms, rowid'))
           Person(
@@ -518,7 +534,9 @@ class SqliteBlessingStore implements BlessingStore {
     final name = b.audio;
     if (name.isEmpty) return;
     b.audio = '';
-    await update(b);
+    // the recording only: the rest of the row stays as it is saved, whatever copy [b] is
+    _db.execute('UPDATE blessings SET audio = ?, updated_at_ms = ? WHERE id = ?', ['', DateTime.now().toUtc().millisecondsSinceEpoch, b.id]);
+    if (_db.updatedRows != 1) throw StateError('No blessing ${b.id} to update');
     await _deleteFile(name);
   }
 
