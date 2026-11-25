@@ -18,6 +18,8 @@ import 'package:upon_thy_head/lock/lock.dart';
 import 'package:upon_thy_head/people/person.dart';
 import 'package:upon_thy_head/record/transcriber.dart';
 import 'package:upon_thy_head/share/blessing_file.dart';
+import 'package:upon_thy_head/sky/astro.dart';
+import 'package:upon_thy_head/sky/sky_view.dart';
 import 'package:upon_thy_head/share/share.dart';
 import 'package:upon_thy_head/strings.dart';
 import 'package:upon_thy_head/theme.dart';
@@ -229,6 +231,26 @@ void main() {
     h.dispose();
   });
 
+  testWidgets('HOME-9: a name typed in For that is the family member\'s own is never changed by a move', (t) async {
+    final f = folder(t);
+    await t.runAsync(() async {
+      await f.store.addPerson(emma);
+      await f.store.addPerson(james);
+    });
+    final d = await keep(t, f, draftOf('typed-2', recipient: 'Emma'));
+    await pumpHome(t, f, lock: AppLock(api: NoLockApi(), startUnlocked: true));
+    await tap(t, 'to-review');
+    await tap(t, 'review-person-${emma.id}');
+    await settle(t, frames: 60);
+    await tap(t, 'review-back');
+    await tap(t, 'to-review');
+    await tap(t, 'review-person-${james.id}');
+    await settle(t, frames: 60);
+    await tap(t, 'review-back');
+    final row = await stored(t, f, d.id);
+    expect((row.personId, row.recipient), (james.id, 'Emma'), reason: 'the name the person typed was replaced');
+  });
+
   testWidgets('HOME-9: a name the person typed in For is never changed by a move', (t) async {
     final f = folder(t);
     await t.runAsync(() async {
@@ -248,6 +270,26 @@ void main() {
     final row = await stored(t, f, d.id);
     expect((row.personId, row.recipient), (james.id, 'Emma Lund'));
   });
+
+  testWidgets('HOME-8: recording before a light dated later, the ring\'s line runs through every light', (t) async {
+    final f = folder(t);
+    // the ring's only light is dated after today, far south of where the recording is made, so the
+    // recording's own light becomes the first, and the ring moves to its latitude
+    final later = draftOf('later-1')
+      ..draft = false
+      ..utc = DateTime.now().toUtc().add(const Duration(days: 40))
+      ..place = const Place(19.4, -99.1);
+    await keep(t, f, later);
+    await pumpHome(t, f, lock: AppLock(api: NoLockApi(), startUnlocked: true));
+    await tap(t, 'new');
+    final sky = t.widget<SkyWidget>(find.byKey(const Key('sky')));
+    final lights = sky.engine.blessings;
+    expect(lights, hasLength(2));
+    expect(sky.line, isNotEmpty);
+    for (final b in lights) {
+      expect(sky.line.first.z, closeTo(b.v.z, 1e-9), reason: 'the line is on another circle of sky from ${b.id}');
+    }
+  }, skip: true); // on with its fix in home_screen.dart (_placeDraft)
 
   group('HOME-10: the review page\'s date sheet, and going back', () {
     void dismiss(WidgetTester t, Finder f) => t.binding.renderViews.first.owner!.semanticsOwner!.performAction(t.getSemantics(f).id, SemanticsAction.dismiss);

@@ -242,12 +242,9 @@ class ReviewLayerState extends State<ReviewLayer> with WidgetsBindingObserver {
     _title.text = Strings.isUntitled(b.title) ? '' : b.title;
     _from.text = b.from;
     _for.text = b.recipient;
-    // a For that is exactly the name of the family member it is on was filled in from them (it is
-    // only known while the page is open, so it is worked out again): a move clears it
-    // (forAfterWhose); any other name is the person's own and is never touched
-    final owner = Whose.ofBlessing(b);
-    final name = owner is WhosePerson ? widget.people.where((x) => x.id == owner.id).firstOrNull?.name : null;
-    _forFilled = name != null && b.recipient.trim() == name ? name : null;
+    // the name this page filled in, if For still holds just it (a name typed is never in [_filledFor])
+    final filled = _filledFor[b.id];
+    _forFilled = filled != null && b.recipient.trim() == filled ? filled : null;
     _tag.text = '';
     _words.text = _writing ? '' : b.rawText;
     _tags = [...b.tags];
@@ -308,6 +305,11 @@ class ReviewLayerState extends State<ReviewLayer> with WidgetsBindingObserver {
   /// (forAfterWhose).
   String? _forFilled;
 
+  /// For each blessing, the "For" name this page filled in from a family member, so a later move
+  /// still changes it after the page is closed and opened again. Kept while the app runs: after a
+  /// relaunch a filled-in name counts as typed, and is left alone.
+  static final Map<String, String> _filledFor = {};
+
   /// "For me", a family member, or "Passing it along": saved at once, and the sky follows. An empty
   /// "For" takes the family member's name.
   Future<void> _setOwnership(Whose w) async {
@@ -315,6 +317,7 @@ class ReviewLayerState extends State<ReviewLayer> with WidgetsBindingObserver {
     if (b == null || Whose.ofBlessing(b) == w || !widget.on) return;
     final f = forAfterWhose(text: _for.text, filled: _forFilled, to: w, people: widget.people);
     _forFilled = f.filled;
+    f.filled == null ? _filledFor.remove(b.id) : _filledFor[b.id] = f.filled!;
     if (f.text != _for.text) {
       _setQuietly(_for, f.text);
       b.recipient = f.text.trim();
