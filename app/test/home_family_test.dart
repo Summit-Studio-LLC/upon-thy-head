@@ -251,6 +251,30 @@ void main() {
     expect((row.personId, row.recipient), (james.id, 'Emma'), reason: 'the name the person typed was replaced');
   });
 
+  testWidgets('HOME-9: a filled-in name cleared and typed again is the person\'s own', (t) async {
+    final f = folder(t);
+    await t.runAsync(() async {
+      await f.store.addPerson(emma);
+      await f.store.addPerson(james);
+    });
+    final d = await keep(t, f, draftOf('retyped-1'));
+    await pumpHome(t, f, lock: AppLock(api: NoLockApi(), startUnlocked: true));
+    await tap(t, 'to-review');
+    await tap(t, 'review-person-${emma.id}');
+    await settle(t, frames: 20);
+    final field = find.descendant(of: find.byKey(const Key('review-for')), matching: find.byType(EditableText));
+    await t.enterText(field, '');
+    await t.enterText(field, 'Emma');
+    await settle(t, frames: 60);
+    await tap(t, 'review-back');
+    await tap(t, 'to-review');
+    await tap(t, 'review-person-${james.id}');
+    await settle(t, frames: 60);
+    await tap(t, 'review-back');
+    final row = await stored(t, f, d.id);
+    expect((row.personId, row.recipient), (james.id, 'Emma'), reason: 'the name typed again was replaced');
+  });
+
   testWidgets('HOME-9: a name the person typed in For is never changed by a move', (t) async {
     final f = folder(t);
     await t.runAsync(() async {
@@ -290,6 +314,29 @@ void main() {
       expect(sky.line.first.z, closeTo(b.v.z, 1e-9), reason: 'the line is on another circle of sky from ${b.id}');
     }
   });
+
+  testWidgets('locked on the recording start: its light alone, on its own latitude, never an earlier blessing\'s', (t) async {
+    final f = folder(t);
+    // the ring's first light, far south of where the recording is made: the ring lies at its latitude
+    final earlier = draftOf('earlier-1')
+      ..draft = false
+      ..utc = DateTime.utc(2024, 3, 1, 18)
+      ..place = const Place(19.4, -99.1);
+    await keep(t, f, earlier);
+    final api = RefusingLock();
+    final lock = AppLock(api: api, startUnlocked: true);
+    await pumpHome(t, f, lock: lock);
+    await tap(t, 'new');
+    await t.runAsync(() => api.active!(const Duration(seconds: 61), true));
+    await settle(t);
+    expect(lock.locked, isTrue);
+    final sky = t.widget<SkyWidget>(find.byKey(const Key('sky')));
+    final lights = sky.engine.blessings;
+    expect(lights, hasLength(1), reason: 'only the recording\'s own light while locked');
+    expect(lights.single.id, isNot(earlier.id));
+    expect(lights.single.dec, closeTo(lights.single.place.lat * deg, 1e-9), reason: 'the light still lies at the earlier blessing\'s latitude');
+    expect(sky.line, isEmpty);
+  }, skip: true); // on with its fix in home_screen.dart (_hideBlessings)
 
   group('HOME-10: the review page\'s date sheet, and going back', () {
     void dismiss(WidgetTester t, Finder f) => t.binding.renderViews.first.owner!.semanticsOwner!.performAction(t.getSemantics(f).id, SemanticsAction.dismiss);

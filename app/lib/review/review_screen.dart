@@ -167,7 +167,15 @@ class ReviewLayerState extends State<ReviewLayer> with WidgetsBindingObserver {
     });
     _title.addListener(() => _edited(() => _b!.title = _title.text.trim().isEmpty ? Strings.untitled : _title.text.trim()));
     _from.addListener(() => _edited(() => _b!.from = _from.text.trim()));
-    _for.addListener(() => _edited(() => _b!.recipient = _for.text.trim()));
+    _for.addListener(() {
+      // typed by the person: no longer the name the page filled in, even if typed back the same
+      final b = _b;
+      if (!_loading && b != null && widget.on && _for.text.trim() != b.recipient) {
+        _forFilled = null;
+        _filledFor.remove(b.id);
+      }
+      _edited(() => _b!.recipient = _for.text.trim());
+    });
     _words.addListener(() {
       // a correction by hand: the changes polish made keep up with it (those whose words were
       // edited are dropped); the row's count follows
@@ -242,9 +250,10 @@ class ReviewLayerState extends State<ReviewLayer> with WidgetsBindingObserver {
     _title.text = Strings.isUntitled(b.title) ? '' : b.title;
     _from.text = b.from;
     _for.text = b.recipient;
-    // the name this page filled in, if For still holds just it (a name typed is never in [_filledFor])
+    // the name this page filled in, if For still holds just it and this is the same copy (a name
+    // typed is never in [_filledFor])
     final filled = _filledFor[b.id];
-    _forFilled = filled != null && b.recipient.trim() == filled ? filled : null;
+    _forFilled = filled != null && filled.created == b.created.millisecondsSinceEpoch && b.recipient.trim() == filled.name ? filled.name : null;
     _tag.text = '';
     _words.text = _writing ? '' : b.rawText;
     _tags = [...b.tags];
@@ -306,9 +315,10 @@ class ReviewLayerState extends State<ReviewLayer> with WidgetsBindingObserver {
   String? _forFilled;
 
   /// For each blessing, the "For" name this page filled in from a family member, so a later move
-  /// still changes it after the page is closed and opened again. Kept while the app runs: after a
-  /// relaunch a filled-in name counts as typed, and is left alone.
-  static final Map<String, String> _filledFor = {};
+  /// still changes it after the page is closed and opened again; with the copy's [Blessing.created]
+  /// (to the millisecond, as the store keeps it), so a copy received again under the same id is not taken for it. Kept while the app runs: after
+  /// a relaunch a filled-in name counts as typed, and is left alone.
+  static final Map<String, ({String name, int created})> _filledFor = {};
 
   /// "For me", a family member, or "Passing it along": saved at once, and the sky follows. An empty
   /// "For" takes the family member's name.
@@ -317,7 +327,7 @@ class ReviewLayerState extends State<ReviewLayer> with WidgetsBindingObserver {
     if (b == null || Whose.ofBlessing(b) == w || !widget.on) return;
     final f = forAfterWhose(text: _for.text, filled: _forFilled, to: w, people: widget.people);
     _forFilled = f.filled;
-    f.filled == null ? _filledFor.remove(b.id) : _filledFor[b.id] = f.filled!;
+    f.filled == null ? _filledFor.remove(b.id) : _filledFor[b.id] = (name: f.filled!, created: b.created.millisecondsSinceEpoch);
     if (f.text != _for.text) {
       _setQuietly(_for, f.text);
       b.recipient = f.text.trim();
