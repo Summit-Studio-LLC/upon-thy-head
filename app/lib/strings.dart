@@ -446,6 +446,7 @@ class Strings {
   static String removeTitle(String name) => _w.removeTitle(name);
   static String removeBody(String name, int blessings) => _w.removeBody(name, blessings);
   static String removeUnfinished(int n, {required int of}) => _w.removeUnfinished(n, of: of);
+  static String removeNotSent(int n, {required int of}) => _w.removeNotSent(n, of: of);
   static String get welcomeFamily => _w.welcomeFamily;
   static String bornOn(DateTime d) => _w.bornOn(d);
   static String get editPersonLede => _w.editPersonLede;
@@ -783,6 +784,8 @@ extension WordsCatalogue on Words {
         'removeBody': removeBody('Emma', 7),
         'removeUnfinished': removeUnfinished(2, of: 3),
         'removeUnfinishedOne': removeUnfinished(1, of: 1),
+        'removeNotSent': removeNotSent(2, of: 3),
+        'removeNotSentOne': removeNotSent(1, of: 1),
         'welcomeFamily': welcomeFamily,
         'editPersonLede': editPersonLede,
         'handOverRow': handOverRow('Emma'),
@@ -1394,6 +1397,14 @@ class Words {
       : n == 1
       ? 'One of them is not finished yet. Unfinished blessings are never sent when a ring is handed over.'
       : '${count(n)} of them are not finished yet. Unfinished blessings are never sent when a ring is handed over.';
+
+  /// After [removeBody], once their ring was sent from here: those not in that link (finished or
+  /// added since it was made).
+  String removeNotSent(int n, {required int of}) => of == 1
+      ? 'It was not in the ring you sent.'
+      : n == 1
+          ? 'One of them was not in the ring you sent.'
+          : '${count(n)} of them were not in the ring you sent.';
 
   /// The welcome's line about family members.
   String get welcomeFamily => 'Keep blessings for yourself, and for your children.';
@@ -2350,6 +2361,12 @@ class _Spanish implements Words {
       : n == 1
       ? 'Una de ellas aún no está terminada. Las bendiciones sin terminar nunca se envían al entregar un anillo.'
       : '${count(n)} de ellas aún no están terminadas. Las bendiciones sin terminar nunca se envían al entregar un anillo.';
+  @override
+  String removeNotSent(int n, {required int of}) => of == 1
+      ? 'No iba en el anillo que enviaste.'
+      : n == 1
+          ? 'Una de ellas no iba en el anillo que enviaste.'
+          : '${count(n)} de ellas no iban en el anillo que enviaste.';
   @override
   String get welcomeFamily => 'Guarda bendiciones para ti y para tus hijos.';
   @override

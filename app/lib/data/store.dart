@@ -65,12 +65,17 @@ abstract class BlessingStore {
   /// yet; the state is [status]. No other field is touched, so a copy read before the writing
   /// began (which can take minutes) never writes back an older title, ring or draft.
   ///
-  /// Its review already finished and its recording kept for these words (`later`): once it has
-  /// words, written or typed, the recording is let go in the same write and its file deleted, so no
-  /// close between the two leaves it attached (a file left by a close just then belongs to nothing,
-  /// and the next launch removes it). True when the recording went. A `later` answered for one
+  /// Its review already finished and its recording kept for these words (`later`): once the phone
+  /// has written words from it (not only typed ones: Android keeps it, typed words or not, until the
+  /// phone writes them), the recording is let go in the same write, so no close between the two
+  /// leaves it attached. The name of the file let go is answered (else ''), for the caller to put
+  /// every copy it holds right first and then delete it ([deleteAudioFile]); a file left by a close
+  /// just then belongs to nothing, and the next launch removes it. A `later` answered for one
   /// already `later` changes nothing.
-  Future<bool> writeWords(String id, {required String words, required WordsStatus status});
+  Future<String> writeWords(String id, {required String words, required WordsStatus status});
+
+  /// Delete the recording file [name], which no blessing refers to any more.
+  Future<void> deleteAudioFile(String name);
 
   /// Removes the blessing and its recording.
   Future<void> delete(String id);
@@ -465,8 +470,8 @@ class SqliteBlessingStore implements BlessingStore {
   }
 
   @override
-  Future<bool> writeWords(String id, {required String words, required WordsStatus status}) async {
-    final gone = _tx(_db, () {
+  Future<String> writeWords(String id, {required String words, required WordsStatus status}) async {
+    return _tx(_db, () {
       final rows = _db.select('SELECT raw_text, first_text, draft, audio, words_state FROM blessings WHERE id = ?', [id]);
       if (rows.isEmpty) throw StateError('No blessing $id to write words to');
       final r = rows.first;
@@ -475,17 +480,17 @@ class SqliteBlessingStore implements BlessingStore {
       // empty as the screens judge it (Dart's trim: line breaks and tabs too, not only spaces)
       final raw = r['raw_text'] as String, first = r['first_text'] as String, audio = r['audio'] as String;
       final text = raw.trim().isEmpty ? words : raw;
-      final letGo = kept && r['draft'] == 0 && status != WordsStatus.later && text.trim().isNotEmpty ? audio : '';
+      final letGo = kept && r['draft'] == 0 && status != WordsStatus.later && words.trim().isNotEmpty ? audio : '';
       _db.execute(
         'UPDATE blessings SET raw_text = ?, first_text = ?, words_state = ?, audio = ?, updated_at_ms = ? WHERE id = ?',
         [text, first.isEmpty ? words : first, status.code, letGo.isEmpty ? audio : '', DateTime.now().toUtc().millisecondsSinceEpoch, id],
       );
       return letGo;
     });
-    if (gone.isEmpty) return false;
-    await _deleteFile(gone);
-    return true;
   }
+
+  @override
+  Future<void> deleteAudioFile(String name) => _deleteFile(name);
 
   @override
   Future<List<Person>> people() async => [
@@ -571,10 +576,11 @@ class SqliteBlessingStore implements BlessingStore {
   Future<void> eraseAudio(Blessing b) async {
     final name = b.audio;
     if (name.isEmpty) return;
-    b.audio = '';
-    // the recording only: the rest of the row stays as it is saved, whatever copy [b] is
+    // the recording only: the rest of the row stays as it is saved, whatever copy [b] is; [b] is
+    // changed only once the row is
     _quietly(() => _db.execute('UPDATE blessings SET audio = ?, updated_at_ms = ? WHERE id = ?', ['', DateTime.now().toUtc().millisecondsSinceEpoch, b.id]));
     if (_db.updatedRows != 1) throw StateError('No blessing ${b.id} to update');
+    b.audio = '';
     await _deleteFile(name);
   }
 

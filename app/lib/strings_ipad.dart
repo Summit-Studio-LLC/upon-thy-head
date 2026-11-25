@@ -24,6 +24,8 @@ class _IPadEnglish extends Words {
   @override
   String get finishBody => 'The recording will be erased from this iPad. The words stay.';
   @override
+  String get finishBodyLater => 'The recording stays on this iPad until its words are written. Then it is erased.';
+  @override
   String get deleteBody => 'Its words will be removed from this iPad. This cannot be undone.';
   @override
   String get noPasscode => 'Set a passcode on this iPad to lock your blessings.';
@@ -84,6 +86,8 @@ class _IPadSpanish extends _Spanish {
   String get wordsNotWrittenHere => 'No se pudieron escribir las palabras en este iPad. Escucha la grabación y escríbelas aquí.';
   @override
   String get finishBody => 'La grabación se borrará de este iPad. Las palabras se quedan.';
+  @override
+  String get finishBodyLater => 'La grabación se queda en este iPad hasta que se escriban sus palabras. Después se borra.';
   @override
   String get deleteBody => 'Sus palabras se quitarán de este iPad. Esto no se puede deshacer.';
   @override

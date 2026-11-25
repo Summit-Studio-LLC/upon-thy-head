@@ -409,8 +409,9 @@ class ReadLayerState extends State<ReadLayer> with SingleTickerProviderStateMixi
             IconBtn(key: const Key('read-back'), icon: Glyph.older, color: p.ink, palette: p, semantics: Strings.back, onTap: widget.onBack),
             // the largest text in a narrow iPad window: the pair shrinks rather than overflow (no change otherwise)
             Flexible(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerRight, child: Row(mainAxisSize: MainAxisSize.min, children: [
-              // a draft has not been reviewed, so it cannot leave the phone yet
-              if (b != null && !b.draft && widget.share != null)
+              // a draft has not been reviewed, nor one whose words are still to come from its
+              // recording ([unfinished]), so it cannot leave the phone yet
+              if (b != null && !unfinished(b) && widget.share != null)
                 // the system sheet, a popover on an iPad, points at this button
                 Builder(
                   builder: (bc) => IconBtn(key: const Key('read-share'), icon: Glyph.share, color: p.ink, palette: p, semantics: Strings.share, onTap: () {
@@ -550,7 +551,7 @@ class ReadLayerState extends State<ReadLayer> with SingleTickerProviderStateMixi
             PillBtn(key: const Key('read-review'), label: Strings.reviewThis, palette: p, kind: PillKind.primary, height: 48, fontSize: 16, onTap: widget.onReview),
           ],
           // passed along: sending it is what this page is for
-          if (!b.draft && b.ownership == Ownership.passingOn && widget.share != null) ...[
+          if (!unfinished(b) && b.ownership == Ownership.passingOn && widget.share != null) ...[
             const SizedBox(height: 22),
             if (b.sent != null) ...[
               Text(Strings.sentOn(b.sent!.toLocal()), key: const Key('read-sent'), style: sans(14, 20, p.ink2)),

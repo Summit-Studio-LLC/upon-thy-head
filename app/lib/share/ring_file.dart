@@ -27,6 +27,10 @@ const ringKind = 'ring';
 /// The most blessings one ring carries (far above any family's; a bound for what a stranger made).
 const ringMaxBlessings = 2000;
 
+/// [b] goes with its ring when the ring is handed over: finished, with its words ([unfinished]),
+/// and on the ring by a date.
+bool travelsInRing(Blessing b) => !unfinished(b) && b.placed;
+
 /// A ring as it travels.
 class RingBundle {
   RingBundle({required this.keptBy, required this.records});
@@ -40,7 +44,7 @@ class RingBundle {
   /// The ring's finished blessings, oldest first. Drafts, entries without a date, and one whose
   /// words are still to come from its recording ([unfinished]) never travel.
   factory RingBundle.of(Iterable<Blessing> ring, {required String keptBy}) {
-    final list = [for (final b in ring) if (!unfinished(b) && b.placed) b]..sort((a, b) => a.utc.compareTo(b.utc));
+    final list = [for (final b in ring) if (travelsInRing(b)) b]..sort((a, b) => a.utc.compareTo(b.utc));
     return RingBundle(keptBy: sendable(keptBy, BlessingLimits.name), records: [for (final b in list) BlessingRecord.of(b)]);
   }
 

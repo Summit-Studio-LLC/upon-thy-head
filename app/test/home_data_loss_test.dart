@@ -69,7 +69,10 @@ class _Share implements ShareApi {
   @override
   Future<bool> file(String fileName, Uint8List bytes, String title) async => false;
   @override
-  Future<bool> link(String url, String title) async => false;
+  Future<bool> link(String url, String title) async => linkSent;
+
+  /// The system share sheet sends a link.
+  bool linkSent = false;
   @override
   Future<List<IncomingFile>> receiving(void Function(IncomingFile) onIncoming) async {
     incoming = onIncoming;
@@ -417,6 +420,8 @@ void main() {
       await tap(t, 'read-edit');
       expect(find.text(Strings.wordsLaterHere), findsNothing, reason: 'never Android\'s download message on the iPhone');
       await tap(t, 'review-done');
+      expect(t.getRect(find.byKey(const Key('finish-sheet'))).top, lessThan(874), reason: 'a finished blessing reopened asks before its recording is erased');
+      expect(find.text(Strings.finishBody), findsOneWidget);
       await tap(t, 'finish-confirm');
       expect(file.existsSync(), isFalse, reason: 'Done erases it, as the question said');
     });
@@ -429,9 +434,10 @@ void main() {
       final b = await _pendingDraft(h, 'kept', status: WordsStatus.later);
       b.draft = false;
       await h.store.update(b);
-      expect(await h.store.writeWords(b.id, words: 'The words.', status: WordsStatus.written), isTrue);
+      expect(await h.store.writeWords(b.id, words: 'The words.', status: WordsStatus.written), b.audio, reason: 'the file let go');
       final row = (await h.store.get(b.id))!;
-      expect((row.rawText, row.audio, row.wordsStatus), ('The words.', '', WordsStatus.written));
+      expect((row.rawText, row.audio, row.wordsStatus), ('The words.', '', WordsStatus.written), reason: 'in the same write');
+      await h.store.deleteAudioFile(b.audio);
       expect(File(p.join(h.audioDir, b.audio)).existsSync(), isFalse);
       await h.store.close();
     });
@@ -454,6 +460,9 @@ void main() {
       expect(t.takeException(), isNull);
       expect(_stage(t, 'read'), isTrue, reason: 'the reading page, as after any Done');
       expect(File(p.join(h.audioDir, b!.audio)).existsSync(), isTrue, reason: 'not erased: it stays');
+      expect((await t.runAsync(() => h.store.get(b.id)))!.audio, b.audio);
+      await tap(t, 'read-edit');
+      expect(find.byKey(const Key('listen')), findsOneWidget, reason: 'the page still has the recording to listen to');
     });
 
     testWidgets('5: during a quiet retry, the Finish question says what Finish does', (t) async {
@@ -468,6 +477,112 @@ void main() {
       expect(find.text(Strings.finishBody), findsNothing);
       await tap(t, 'finish-confirm');
       expect(File(p.join(h.audioDir, b!.audio)).existsSync(), isTrue, reason: 'and it is');
+    });
+  });
+
+  group('round 4 (review of 1f317ee)', () {
+    testWidgets('B1: words that come after the ring was sent: the removal names what the link did not carry', (t) async {
+      final h = homeFolder(t);
+      final words = HeldTranscriber();
+      final emma = Person(id: 'emma', name: 'Emma', created: DateTime.utc(2026, 11, 1));
+      final done = sampleBlessings().firstWhere((b) => b.id == 'surgery')
+        ..draft = false
+        ..personId = emma.id;
+      final service = _HeldService();
+      final links = Links(store: h.store, crypto: NodeLinkCrypto(), secrets: MemorySecrets(), service: service);
+      final share = _Share()..linkSent = true;
+      await t.runAsync(() async {
+        await h.store.addPerson(emma);
+        await h.store.create(done);
+      });
+      await t.runAsync(() => _pendingDraft(h, 'emma-late', personId: emma.id));
+      await pumpHome(t, h, transcriber: words, share: share, links: links);
+      await tap(t, 'sky-switch-glass');
+      await tap(t, 'pull-down-${SkyMenu.person(emma.id)}');
+      await tap(t, 'to-review');
+      await tap(t, 'review-done');
+      await tap(t, 'finish-confirm');
+      await tap(t, 'read-back');
+      await tap(t, 'sky-switch-glass');
+      await tap(t, 'pull-down-${SkyMenu.manage}');
+      await tap(t, 'family-row-${emma.id}');
+      await tap(t, 'person-hand-over');
+      expect(t.widget<Text>(find.byKey(const Key('hand-over-count'))).data, startsWith('One blessing'), reason: 'the card counts what will travel');
+      await tap(t, 'hand-over-send');
+      for (var i = 0; i < 100 && find.byKey(const Key('hand-over-delete')).evaluate().isEmpty; i++) {
+        await settle(t, frames: 2);
+      }
+      expect(find.byKey(const Key('hand-over-delete')), findsOneWidget, reason: 'sent');
+      // the words come while the sheet is open: it is finished now, but was not in the link
+      words.release('Words that came after the link was made.');
+      await settle(t);
+      await tap(t, 'hand-over-delete');
+      final body = find.descendant(of: find.byKey(const Key('remove-sheet')), matching: find.textContaining('leave'));
+      final text = t.widget<Text>(body.first).data!;
+      expect(text, startsWith('Two blessings leave'));
+      expect(text, contains('One of them was not in the ring you sent.'));
+    });
+
+    testWidgets('B2: a quiet retry that fails after the Finish question was shown: Finish keeps, as it said', (t) async {
+      final h = homeFolder(t);
+      final words = HeldTranscriber();
+      final b = await t.runAsync(() => _pendingDraft(h, 'retry-fails', status: WordsStatus.unavailable));
+      await pumpHome(t, h, transcriber: words);
+      await tap(t, 'to-review');
+      await tap(t, 'review-done');
+      expect(find.text(Strings.finishBodyLater), findsOneWidget);
+      words.fail();
+      await settle(t);
+      await tap(t, 'finish-confirm');
+      expect(File(p.join(h.audioDir, b!.audio)).existsSync(), isTrue, reason: 'the question said it stays');
+    });
+
+    testWidgets('B3: a title saved while the words are written never brings back the empty words or the recording', (t) async {
+      final h = homeFolder(t);
+      final b = await t.runAsync(() => _pendingDraft(h, 'kept-edit'));
+      await pumpHome(t, h, transcriber: HeldTranscriber());
+      await tap(t, 'to-review');
+      await tap(t, 'review-done');
+      await tap(t, 'finish-confirm');
+      await t.pumpWidget(const SizedBox());
+      final words = HeldTranscriber();
+      await pumpHome(t, h, transcriber: words);
+      await tap(t, 'read');
+      await tap(t, 'read-edit');
+      await t.enterText(_field('review-title'), 'A title typed meanwhile');
+      words.release('The words, written.');
+      await settle(t, frames: 80);
+      await tap(t, 'review-back');
+      final row = (await t.runAsync(() => h.store.get(b!.id)))!;
+      expect((row.title, row.rawText, row.audio, row.wordsStatus), ('A title typed meanwhile', 'The words, written.', '', WordsStatus.written));
+      expect(File(p.join(h.audioDir, b!.audio)).existsSync(), isFalse);
+    });
+
+    testWidgets('S1: one whose words are still to come cannot be shared yet', (t) async {
+      final h = homeFolder(t);
+      await t.runAsync(() => _pendingDraft(h, 'no-share'));
+      await pumpHome(t, h, transcriber: HeldTranscriber(), share: _Share());
+      await tap(t, 'to-review');
+      await tap(t, 'review-done');
+      await tap(t, 'finish-confirm');
+      expect(_stage(t, 'read'), isTrue);
+      expect(find.byKey(const Key('read-share')), findsNothing, reason: 'it would leave the phone empty');
+    });
+
+    test('S2: typed words alone never let a kept recording go; the phone\'s words do', () async {
+      final dir = Directory.systemTemp.createTempSync('words_typed');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final h = Home(dir, SqliteBlessingStore.open(p.join(dir.path, 'blessings.sqlite'), audioDir: p.join(dir.path, 'audio')));
+      Directory(h.audioDir).createSync();
+      final b = await _pendingDraft(h, 'typed', status: WordsStatus.later);
+      b
+        ..draft = false
+        ..rawText = 'Typed while waiting.';
+      await h.store.update(b);
+      expect(await h.store.writeWords(b.id, words: '', status: WordsStatus.written), '', reason: 'nothing written from it');
+      expect((await h.store.get(b.id))!.audio, b.audio, reason: 'kept: the phone has not written words from it');
+      expect(File(p.join(h.audioDir, b.audio)).existsSync(), isTrue);
+      await h.store.close();
     });
   });
 

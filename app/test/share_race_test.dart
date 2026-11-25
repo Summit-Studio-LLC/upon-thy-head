@@ -423,7 +423,10 @@ class _NoStore implements BlessingStore {
   @override
   Future<void> updatePerson(Person p) async {}
   @override
-  Future<void> writeWords(String id, {required String words, required WordsStatus status}) async {}
+  Future<String> writeWords(String id, {required String words, required WordsStatus status}) async => '';
+
+  @override
+  Future<void> deleteAudioFile(String name) async {}
 }
 
 class _NoCrypto implements LinkCrypto {

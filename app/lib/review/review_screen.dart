@@ -504,7 +504,8 @@ class ReviewLayerState extends State<ReviewLayer> with WidgetsBindingObserver {
     await flush();
     final b = _b;
     if (b == null) return;
-    if (b.draft && _hasAudio) {
+    // a recording to erase or keep: asked first, a finished blessing reopened too
+    if (_hasAudio) {
       setState(() => _finishing = true);
     } else {
       widget.onFinish();

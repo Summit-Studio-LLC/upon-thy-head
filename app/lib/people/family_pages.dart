@@ -31,6 +31,8 @@ class PersonLayer extends StatefulWidget {
     this.blessings = 0,
     this.leaving,
     this.unfinished = 0,
+    this.afterSending = false,
+    this.ringLine,
     this.onRemove,
     this.keptBy = '',
     this.onMakeRing,
@@ -61,6 +63,13 @@ class PersonLayer extends StatefulWidget {
   /// never travel with a ring that is handed over, so the question says so).
   final int? leaving;
   final int unfinished;
+
+  /// Their ring was sent from this phone: [unfinished] counts those not in that link, and the
+  /// question says so.
+  final bool afterSending;
+
+  /// The hand-over sheet's count: only what would travel (else [countLine]).
+  final String? ringLine;
   final VoidCallback onBack;
 
   /// Add (or Save) with the name as typed and the birth date, if any.
@@ -370,7 +379,7 @@ class PersonLayerState extends State<PersonLayer> {
             palette: p,
             on: _handing && widget.on,
             person: person,
-            countLine: widget.countLine,
+            countLine: widget.ringLine ?? widget.countLine,
             keptBy: widget.keptBy,
             onMake: widget.onMakeRing!,
             onShare: widget.onShareRing ?? (_, _) async => false,
@@ -393,7 +402,10 @@ class PersonLayerState extends State<PersonLayer> {
             title: Strings.removeTitle(person.name),
             body: [
               Strings.removeBody(person.name, widget.leaving ?? widget.blessings),
-              if (widget.unfinished > 0) Strings.removeUnfinished(widget.unfinished, of: widget.leaving ?? widget.blessings),
+              if (widget.unfinished > 0)
+                widget.afterSending
+                    ? Strings.removeNotSent(widget.unfinished, of: widget.leaving ?? widget.blessings)
+                    : Strings.removeUnfinished(widget.unfinished, of: widget.leaving ?? widget.blessings),
             ].join(' '),
             note: _removeNote,
             noteKey: const Key('remove-note'),

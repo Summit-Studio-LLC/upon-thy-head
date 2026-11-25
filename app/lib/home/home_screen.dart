@@ -50,6 +50,7 @@ import '../share/links.dart';
 import '../share/hand_over.dart';
 import '../share/receive.dart';
 import '../share/ring_arrival.dart';
+import '../share/ring_file.dart';
 import '../share/share.dart';
 import '../share/your_links.dart';
 import '../check/check_page.dart';
@@ -704,14 +705,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final before = await _store.get(id);
       if (before == null) return false;
       if (status == WordsStatus.later && before.wordsStatus == WordsStatus.later) return true;
-      // the words and, when they let it go, the recording, in one write (BlessingStore.writeWords)
+      // the words and, when they let it go, the recording, in one write (BlessingStore.writeWords);
+      // then every copy here, before anything (a page's autosave) can save one over the row; then
+      // the file
       final gone = await _store.writeWords(id, words: words, status: status);
       for (final b in _copiesOf(id)) {
         if (b.rawText.trim().isEmpty) b.rawText = words;
         if (b.firstText.isEmpty) b.firstText = words;
         b.wordsStatus = status;
-        if (gone) b.audio = '';
+        if (gone.isNotEmpty) b.audio = '';
       }
+      if (gone.isNotEmpty) await _store.deleteAudioFile(gone);
     } on StateError {
       return false;
     } catch (e) {
@@ -731,14 +735,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (row != null && !row.draft && keepsRecording(row)) await _takeWords(id, '', status);
     } catch (e) {
       debugPrint('words: ${quiet(e)}');
-    }
-  }
-
-  /// The recording of [b] erased, on its row and every copy held here.
-  Future<void> _eraseAudio(Blessing b) async {
-    await _store.eraseAudio(b);
-    for (final c in _copiesOf(b.id)) {
-      c.audio = '';
     }
   }
 
@@ -1198,6 +1194,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   /// The review page for [b] (in the sky, in focus) over the dimmed sky.
   Future<void> _openReview(Blessing b, {required Stage from}) async {
+    _finishKeeps = null;
     unawaited(_tryWordsAgain(b));
     unawaited(_writeLaterWords(b));
     try {
@@ -1284,21 +1281,39 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // words still being written from the recording: never both lost if the app closes before they
     // come. The recording is kept for them, as for a recording waiting for the phone to write them,
     // and erased once they are written (_writeWords now, else _writeLaterWords at the next launch).
-    if (_keptAtFinish(b)) b.wordsStatus = WordsStatus.later;
-    await _saveReview();
+    // as the Finish question said when it was shown (a quiet retry may have ended since)
+    final keep = _finishKeeps ?? _keptAtFinish(b);
+    _finishKeeps = null;
+    if (keep && _audioOf(b) != null) b.wordsStatus = WordsStatus.later;
+    // not kept: the recording leaves in the same save that finishes it, so no close between the
+    // two leaves it attached; its file goes after (one left by a close just then belongs to nothing,
+    // and the next launch removes it)
+    final name = keepsRecording(b) ? '' : b.audio;
+    if (name.isNotEmpty) b.audio = '';
     try {
-      if (!keepsRecording(b)) await _eraseAudio(b);
+      await _store.update(b);
+      for (final c in _copiesOf(b.id)) {
+        if (name.isNotEmpty) c.audio = '';
+      }
+      if (name.isNotEmpty) await _store.deleteAudioFile(name);
+    } on StateError {
+      // deleted meanwhile
     } catch (e) {
-      // not erased (the store could not take it): the recording stays with the blessing, and Done
-      // on its review erases it then
-      debugPrint('review: could not erase the recording of ${b.id}: ${quiet(e)}');
+      // not saved (the store could not take it): the recording stays with the blessing
+      if (name.isNotEmpty) b.audio = name;
+      debugPrint('review: could not finish ${b.id}: ${quiet(e)}');
     }
+    if (mounted) setState(() {});
     if (!mounted) return;
     if (arriving) return _entryArrives(b);
     if (identical(b, _aside) && _reviewFrom == Stage.home) _readFrom = Stage.home;
     _skyFor(SkyView.read);
     setState(() => _stage = Stage.read);
   }
+
+  /// What the Finish question last said Finish would do with the recording (true: keep it), so
+  /// Finish does exactly that; null when it was not asked.
+  bool? _finishKeeps;
 
   /// Finish keeps [b]'s recording: its words are still to come from it (being written now by its
   /// session, at launch or by a quiet retry, or waiting for the phone). The Finish question says
@@ -2321,13 +2336,29 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final p = _editing, links = _links;
     if (p == null || links == null) return const NotMade(LinkTrouble.unavailable);
     await _reloadFamily();
-    return links.makeRing(p.id, _family.on(p.id), keptBy: keptBy, title: Strings.ringOf(p.name));
+    final ring = _family.on(p.id);
+    final made = await links.makeRing(p.id, ring, keptBy: keptBy, title: Strings.ringOf(p.name));
+    // what this link carries, fixed now: once it is sent, the removal question names what it does not
+    if (made is Made) _ringMade[p.id] = {for (final b in ring) if (travelsInRing(b)) b.id};
+    return made;
+  }
+
+  /// The blessings in the ring link last made for each family member, and in the one last sent.
+  final Map<String, Set<String>> _ringMade = {}, _ringSentIds = {};
+
+  /// Of those leaving with family member [id], how many are not handed over: after their ring was
+  /// sent here, those not in that link (finished since, or added since); else those not finished.
+  int _notHandedOver(String id) {
+    final sent = _ringSentIds[id];
+    return _leavingWith(id).where((b) => sent == null ? unfinished(b) : !sent.contains(b.id)).length;
   }
 
   /// Their ring's link was sent: the name remembered for next time, and the day on their page.
   Future<void> _ringSent(String keptBy) async {
     final p = _editing;
     if (p == null) return;
+    final ids = _ringMade[p.id];
+    if (ids != null) _ringSentIds[p.id] = ids;
     await _settings?.setKeptBy(keptBy);
     final handed = p.copy()..handed = DateTime.now().toUtc();
     try {
@@ -2672,7 +2703,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     onSave: _saveReview,
                     onBack: _closeReview,
                     onFinish: _finishReview,
-                    recordingKept: () => _reviewing != null && _keptAtFinish(_reviewing!),
+                    recordingKept: () => _finishKeeps = _reviewing != null && _keptAtFinish(_reviewing!),
                     onOwnership: (w) => unawaited(_ownershipChanged(w)),
                     onGiven: () => unawaited(_entryGiven()),
                     people: _locked ? const [] : _family.people,
@@ -2810,11 +2841,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           on: _stage == Stage.person,
                           person: _editing,
                           countLine: _editing == null ? '' : countLine(_family.on(_editing!.id)),
-                          blessings: _editing == null ? 0 : _family.on(_editing!.id).length,
+                          // the hand-over: only what would travel (share/ring_file.dart, travelsInRing)
+                          ringLine: _editing == null ? '' : countLine(_family.on(_editing!.id).where(travelsInRing).toList()),
+                          blessings: _editing == null ? 0 : _family.on(_editing!.id).where(travelsInRing).length,
                           // the removal question: every blessing that leaves with them (the store
                           // removes all of theirs), and those not finished, which never travel with a ring
                           leaving: _editing == null ? 0 : _leavingWith(_editing!.id).length,
-                          unfinished: _editing == null ? 0 : _leavingWith(_editing!.id).where(unfinished).length,
+                          unfinished: _editing == null ? 0 : _notHandedOver(_editing!.id),
+                          afterSending: _editing != null && _ringSentIds.containsKey(_editing!.id),
                           onBack: _closePerson,
                           onSave: (name, born) => unawaited(_savePerson(name, born)),
                           onRemove: _removePerson,

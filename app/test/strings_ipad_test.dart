@@ -9,7 +9,7 @@ import 'package:upon_thy_head/strings.dart';
 /// Shown only on Android, never on an iPad.
 const android = {
   'asFileHintAndroid', 'sameAsPhoneAndroid', 'aboutBodyAndroid', 'notificationsWhy', 'noScreenLock', 'wordsLater', 'wordsLaterHere',
-  'finishBodyLater', 'modelReady', 'wordsCheck', 'microphoneRefusedAndroid', 'microphoneSettingsAndroid', 'allowMicrophone',
+  'modelReady', 'wordsCheck', 'microphoneRefusedAndroid', 'microphoneSettingsAndroid', 'allowMicrophone',
   'permsLedeAndroid', 'locationWhyAndroid', 'lockWhyAndroid', 'modelBody', 'modelNoRoom', 'modelOnPhone',
 };
 

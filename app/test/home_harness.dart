@@ -38,6 +38,14 @@ class HeldTranscriber implements Transcriber {
     }
     waiting.clear();
   }
+
+  /// The phone's speech answers with an error.
+  void fail() {
+    for (final c in waiting) {
+      if (!c.isCompleted) c.completeError(StateError('speech failed'));
+    }
+    waiting.clear();
+  }
 }
 
 class Home {
