@@ -331,9 +331,9 @@ final class SegmentRecorder: NSObject, AVAudioRecorderDelegate {
 
   /// At launch: the recording that would have ended at [target] when the app was closed before Amen.
   /// Its parts on disk are joined into [target] and removed. A part that was never closed is read up
-  /// to its last whole frame. If [target] already plays and is at least as long as those parts within
-  /// half a second (a finished join measures a little short of its parts), Amen finished and a kill
-  /// only left a later part behind: the parts are removed and [target] is kept. Parts that hold more
+  /// to its last whole frame. If [target] already plays and is as long as those parts (allowing for
+  /// what a join leaves out of each), Amen finished and a kill only left a later part behind: the
+  /// parts are removed and [target] is kept. Parts that hold more
   /// than that are joined again, so nothing already recorded is dropped. With no parts but a [target]
   /// that plays, that is the recording. Done with the file and its length in seconds; nil when
   /// nothing was recorded (every file empty), after removing the empty parts. On a failure everything
@@ -341,7 +341,8 @@ final class SegmentRecorder: NSObject, AVAudioRecorderDelegate {
   static func recover(_ target: URL, _ done: @escaping (Result<(URL, Double)?, Error>) -> Void) {
     let fm = FileManager.default
     let parts = partsOnDisk(target)
-    let heard = parts.filter { seconds($0) > 0 }
+    let measured = parts.map { ($0, seconds($0)) }.filter { $0.1 > 0 }
+    let heard = measured.map { $0.0 }
     if heard.isEmpty {
       parts.forEach { try? fm.removeItem(at: $0) }
       let s = fm.fileExists(atPath: target.path) ? seconds(target) : 0
@@ -349,12 +350,15 @@ final class SegmentRecorder: NSObject, AVAudioRecorderDelegate {
       try? fm.removeItem(at: target)
       return done(.success(nil))
     }
-    // A finished join is a little shorter than its parts. One at least that long is the whole
-    // recording; deleting it and joining the part left behind would replace the blessing with its
-    // last stretch. A join cut short does not play, so it falls through and is made again.
-    let have = heard.reduce(0.0) { $0 + seconds($1) }
+    // A finished join measures a little short of its parts: the encoder's 2112 samples of start-up
+    // at the head of each part (66 ms at 32 kHz) are counted in an ADTS part and left out of the
+    // .m4a. So a join is taken as whole when it plays and is within 0.1 s per part on disk of their
+    // total. Each part already removed held at least those 66 ms, so a join a kill left beside some
+    // of its parts always passes; deleting it and joining what is left would replace the blessing
+    // with its last stretches. A join cut short does not play, so it falls through and is made again.
+    let have = measured.reduce(0.0) { $0 + $1.1 }
     let got = fm.fileExists(atPath: target.path) ? seconds(target) : 0
-    if got > 0, got + 0.5 >= have {
+    if got > 0, got + 0.1 * Double(heard.count) >= have {
       parts.forEach { try? fm.removeItem(at: $0) }
       return done(.success((target, got)))
     }

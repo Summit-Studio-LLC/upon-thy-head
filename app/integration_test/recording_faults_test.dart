@@ -45,6 +45,12 @@ void main() {
     final whole = await seconds('$id.m4a');
     expect(whole, closeTo(one + two, 0.3), reason: 'the joined file is both parts');
     expect(names(), ['$id.m4a']);
+    // killed after the join and before any part was removed: the whole file beside every part
+    file('$id.part1.aac').writeAsBytesSync(base64Decode(toneOne));
+    file('$id.part2.aac').writeAsBytesSync(base64Decode(toneTwo));
+    expect(await speech.join(dir.path, id), '$id.m4a');
+    expect(await seconds('$id.m4a'), closeTo(whole, 0.05), reason: 'a whole join beside all its parts was not kept');
+    expect(names(), ['$id.m4a']);
     // killed after part 1 was removed and before part 2 was: the whole file and part 2 are left
     file('$id.part2.aac').writeAsBytesSync(base64Decode(toneTwo));
     expect(await speech.join(dir.path, id), '$id.m4a');
@@ -55,12 +61,36 @@ void main() {
     expect(names(), ['$id.m4a'], reason: 'the part left behind is removed');
   });
 
+  testWidgets('REC-4: twenty parts, a short first one removed: the whole recording is kept', (tester) async {
+    // nineteen interruptions, the first just after Begin: a join measures a little short of each
+    // part, so the leftover parts must not outweigh a whole join with one short part already gone
+    List<int> tone(int n) => base64Decode(n == 1 ? toneShort : toneTwo);
+    for (var n = 1; n <= 20; n++) {
+      file('$id.part$n.aac').writeAsBytesSync(tone(n));
+    }
+    expect(await speech.join(dir.path, id), '$id.m4a');
+    final whole = await seconds('$id.m4a');
+    for (var n = 2; n <= 20; n++) {
+      file('$id.part$n.aac').writeAsBytesSync(tone(n));
+    }
+    expect(await speech.join(dir.path, id), '$id.m4a');
+    final kept = await seconds('$id.m4a');
+    // ignore: avoid_print
+    print('REC-4 twenty parts joined $whole s; after the relaunch $kept s');
+    expect(kept, closeTo(whole, 0.05), reason: 'the short first part was lost ($kept s of $whole s)');
+    expect(names(), ['$id.m4a']);
+  });
+
   testWidgets('REC-4: a join cut short is still made again from every part', (tester) async {
     file('$id.part1.aac').writeAsBytesSync(base64Decode(toneOne));
     file('$id.part2.aac').writeAsBytesSync(base64Decode(toneTwo));
     final one = await seconds('$id.part1.aac'), two = await seconds('$id.part2.aac');
-    // an .m4a the exporter never finished: no index, does not play
-    file('$id.m4a').writeAsBytesSync(List.filled(4096, 7));
+    // a real join, then only its first half on disk, as an export killed halfway leaves it
+    expect(await speech.join(dir.path, id), '$id.m4a');
+    final bytes = file('$id.m4a').readAsBytesSync();
+    file('$id.m4a').writeAsBytesSync(bytes.sublist(0, bytes.length ~/ 2));
+    file('$id.part1.aac').writeAsBytesSync(base64Decode(toneOne));
+    file('$id.part2.aac').writeAsBytesSync(base64Decode(toneTwo));
     expect(await speech.join(dir.path, id), '$id.m4a');
     expect(await seconds('$id.m4a'), closeTo(one + two, 0.3));
     expect(names(), ['$id.m4a']);
