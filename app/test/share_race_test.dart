@@ -65,6 +65,62 @@ void main() {
       expect(t.takeException(), isNull);
     });
 
+    testWidgets('after A\'s late link is dropped, B\'s own link is made and sent as B', (t) async {
+      final links = _HoldLinks();
+      final share = NoShareApi();
+      final sent = <String>[];
+      final a = sampleBlessings().firstWhere((b) => b.id == 'surgery');
+      final b = sampleBlessings().firstWhere((b) => b.id == 'job');
+      final aUrl = 'https://uponthyhead.app/b/${'A' * 22}#${'k' * 43}', bUrl = 'https://uponthyhead.app/b/${'B' * 22}#${'k' * 43}';
+      await _show(t, _ShareHost(share: share, links: links, onSent: (blessing, _) => sent.add(blessing.id)));
+      final host = t.state<_ShareHostState>(find.byType(_ShareHost));
+      await t.tap(find.byKey(const Key('share-send')));
+      await t.pump();
+      host.close();
+      await t.pump();
+      host.show(b);
+      await t.pump();
+      links.waiting.single.complete(_made(aUrl, a.id));
+      await t.pump(const Duration(milliseconds: 600));
+      await t.tap(find.byKey(const Key('share-send')));
+      await t.pump();
+      expect(links.waiting, hasLength(2), reason: 'B\'s sheet is not left busy');
+      links.waiting.last.complete(_made(bUrl, b.id));
+      await t.pump(const Duration(milliseconds: 600));
+      await t.pump();
+      await t.ensureVisible(find.byKey(const Key('share-send-link')));
+      await t.tap(find.byKey(const Key('share-send-link')));
+      await t.pump();
+      await t.pump();
+      expect(share.links, [bUrl]);
+      expect(sent, [b.id]);
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('a link the system sheet sent after this sheet closed is still recorded as sent', (t) async {
+      final links = _HoldLinks();
+      final share = _HoldLink();
+      final sent = <(String, bool)>[];
+      final a = sampleBlessings().firstWhere((b) => b.id == 'surgery');
+      final aUrl = 'https://uponthyhead.app/b/${'A' * 22}#${'k' * 43}';
+      await _show(t, _ShareHost(share: share, links: links, onSent: (blessing, done) => sent.add((blessing.id, done))));
+      final host = t.state<_ShareHostState>(find.byType(_ShareHost));
+      await t.tap(find.byKey(const Key('share-send')));
+      await t.pump();
+      links.waiting.single.complete(_made(aUrl, a.id));
+      await t.pump(const Duration(milliseconds: 600));
+      await t.pump();
+      await t.ensureVisible(find.byKey(const Key('share-send-link')));
+      await t.tap(find.byKey(const Key('share-send-link')));
+      await t.pump();
+      host.close();
+      await t.pump();
+      share.gate.complete(true);
+      await t.pump();
+      expect(sent, [(a.id, true)]);
+      expect(t.takeException(), isNull);
+    });
+
     testWidgets('a ring link made for person A is not shared as person B', (t) async {
       final gate = Completer<MakeResult>();
       final shared = <(String, String)>[];
@@ -126,6 +182,41 @@ void main() {
         handle.dispose();
       });
     }
+
+    testWidgets('the failure is logged by its code only, never its message (which names the file)', (t) async {
+      final logs = <String>[];
+      final was = debugPrint;
+      debugPrint = (String? m, {int? wrapWidth}) => logs.add(m ?? '');
+      final share = _ThrowingFile(message: 'The file “Comfort before surgery, March 3, 2026.blessing” couldn’t be saved.');
+      await _show(t, _ShareHost(share: share, links: null, onSent: (_, _) {}));
+      await t.tap(find.byKey(const Key('share-send')));
+      await t.pump();
+      await t.tap(find.byKey(const Key('share-file')));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 400));
+      // put back before the test ends: Flutter checks that it was
+      debugPrint = was;
+      expect(find.text(Strings.fileNotSent), findsOneWidget);
+      expect(logs.join('\n'), isNot(contains('Comfort')));
+      expect(logs.join('\n'), contains('PlatformException(file)'));
+    });
+
+    testWidgets('as text from the returned sheet: the returned sheet goes', (t) async {
+      final share = _ThrowingFile();
+      await _show(t, _ShareHost(share: share, links: null, onSent: (_, _) {}));
+      await t.tap(find.byKey(const Key('share-send')));
+      await t.pump();
+      await t.tap(find.byKey(const Key('share-file')));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 400));
+      expect(t.widget<Sheet>(find.byType(Sheet)).on, isTrue);
+      await t.ensureVisible(find.byKey(const Key('share-text')));
+      await t.tap(find.byKey(const Key('share-text')));
+      await t.pump();
+      expect(t.widget<Sheet>(find.byType(Sheet)).on, isFalse);
+      expect(share.calls, contains('text'));
+      expect(t.takeException(), isNull);
+    });
 
     testWidgets('cancelling the system sheet leaves this one closed', (t) async {
       final share = NoShareApi()..completes = false;
@@ -246,10 +337,23 @@ class _HoldLinks extends Links {
 }
 
 class _ThrowingFile extends NoShareApi {
+  _ThrowingFile({this.message});
+  final String? message;
   @override
   Future<bool> file(String fileName, Uint8List bytes, String title) async {
     calls.add('file');
-    throw PlatformException(code: 'file');
+    throw PlatformException(code: 'file', message: message);
+  }
+}
+
+/// The system sheet for a link stays up until the test answers it.
+class _HoldLink extends NoShareApi {
+  final gate = Completer<bool>();
+  @override
+  Future<bool> link(String url, String title) {
+    calls.add('link');
+    links.add(url);
+    return gate.future;
   }
 }
 

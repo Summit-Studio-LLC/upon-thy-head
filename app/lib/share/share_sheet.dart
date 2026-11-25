@@ -87,13 +87,18 @@ class ShareSheetState extends State<ShareSheet> {
     _busy = false;
     _fileFailed = false;
     _opening++;
+    _fileSend++;
   }
 
   /// This opening, still showing this blessing. A late result from another one touches nothing.
   bool _still(int opening, String id) => mounted && widget.on && _opening == opening && widget.blessing?.id == id;
 
-  /// The file's own close bumps the opening by one, so that one step still belongs to this send.
-  bool _fileStill(int opening, String id) => mounted && widget.blessing?.id == id && (_opening == opening || _opening == opening + 1);
+  // which "Send as a file" a failure belongs to: only the latest one, on this blessing, comes back
+  int _fileSend = 0;
+
+  /// What a failure may say in the log: its kind and code, never its message, which on iOS names
+  /// the file, and so the blessing's title (rule 2).
+  static String _why(Object e) => e is PlatformException ? 'PlatformException(${e.code})' : '${e.runtimeType}';
 
   @override
   void dispose() {
@@ -146,18 +151,21 @@ class ShareSheetState extends State<ShareSheet> {
     try {
       done = await widget.share.link(url, shareTitle(b, Strings.wordsFor(Strings.language)));
     } catch (e) {
-      debugPrint('share: $e');
+      debugPrint('share: ${_why(e)}');
     }
-    if (!_still(opening, id)) return;
-    _busy = false;
-    widget.onClose();
+    if (!mounted) return;
+    // the sheet is this opening's to close; that it was sent is recorded whatever happened meanwhile
+    if (_still(opening, id)) {
+      _busy = false;
+      widget.onClose();
+    }
     widget.onSent(b, done);
   }
 
   Future<void> _sendFile() async {
     final b = widget.blessing;
     if (b == null || _busy) return;
-    final opening = _opening, id = b.id;
+    final send = ++_fileSend, id = b.id;
     setState(() {
       _busy = true;
       _fileFailed = false;
@@ -169,17 +177,19 @@ class ShareSheetState extends State<ShareSheet> {
     try {
       done = await widget.share.file(blessingFileName(shareFileName(b, w)), BlessingRecord.of(b).toFileBytes(), shareTitle(b, w));
     } catch (e) {
-      debugPrint('share: $e');
-      // a later opening, or another blessing, is left alone: this one comes back to try again
-      if (!_fileStill(opening, id)) return;
+      debugPrint('share: ${_why(e)}');
+      // a later opening, or another blessing, or none (locked), is left alone; this one comes back
+      // to try again
+      if (!mounted || send != _fileSend || widget.blessing?.id != id) return;
       setState(() {
         _busy = false;
         _fileFailed = true;
       });
+      SemanticsService.sendAnnouncement(View.of(context), Strings.fileNotSent, TextDirection.ltr);
       return;
     }
-    if (!_fileStill(opening, id)) return;
-    _busy = false;
+    if (!mounted) return;
+    if (send == _fileSend) _busy = false;
     // cancelled is not a failure: the sheet stays closed
     widget.onSent(b, done);
   }
@@ -192,7 +202,8 @@ class ShareSheetState extends State<ShareSheet> {
   Future<void> _words({required bool pdf}) async {
     final b = widget.blessing;
     if (b == null) return;
-    widget.onClose();
+    // also takes away a returned file failure, which the reading page does not know is up
+    _dismiss();
     try {
       if (pdf) {
         await widget.share.pdf(sharePdf(b));
@@ -200,7 +211,7 @@ class ShareSheetState extends State<ShareSheet> {
         await widget.share.text(shareText(b), shareTitle(b, Strings.wordsFor(Strings.language)));
       }
     } catch (e) {
-      debugPrint('share: $e');
+      debugPrint('share: ${_why(e)}');
     }
   }
 
