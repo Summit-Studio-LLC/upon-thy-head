@@ -275,6 +275,28 @@ void main() {
     expect((row.personId, row.recipient), (james.id, 'Emma'), reason: 'the name typed again was replaced');
   });
 
+  testWidgets('HOME-9: a filled-in name with a space typed after it is the person\'s own', (t) async {
+    final f = folder(t);
+    await t.runAsync(() async {
+      await f.store.addPerson(emma);
+      await f.store.addPerson(james);
+    });
+    final d = await keep(t, f, draftOf('spaced-1'));
+    await pumpHome(t, f, lock: AppLock(api: NoLockApi(), startUnlocked: true));
+    await tap(t, 'to-review');
+    await tap(t, 'review-person-${emma.id}');
+    await settle(t, frames: 20);
+    await t.enterText(find.descendant(of: find.byKey(const Key('review-for')), matching: find.byType(EditableText)), 'Emma ');
+    await settle(t, frames: 60);
+    await tap(t, 'review-back');
+    await tap(t, 'to-review');
+    await tap(t, 'review-person-${james.id}');
+    await settle(t, frames: 60);
+    await tap(t, 'review-back');
+    final row = await stored(t, f, d.id);
+    expect((row.personId, row.recipient), (james.id, 'Emma'), reason: 'the name typed was replaced');
+  });
+
   testWidgets('HOME-9: a name the person typed in For is never changed by a move', (t) async {
     final f = folder(t);
     await t.runAsync(() async {
@@ -328,8 +350,12 @@ void main() {
     await pumpHome(t, f, lock: lock);
     await tap(t, 'new');
     await t.runAsync(() => api.active!(const Duration(seconds: 61), true));
-    await settle(t);
+    // the first frame locked: the light is already where it lies alone, not sliding from the ring
+    await t.pump(const Duration(milliseconds: 16));
     expect(lock.locked, isTrue);
+    final now = t.widget<SkyWidget>(find.byKey(const Key('sky'))).engine;
+    expect(now.shown.single.z, closeTo(Vec3.radec(0, now.blessings.single.place.lat * deg).z, 1e-9), reason: 'the light slides from the earlier blessing\'s latitude');
+    await settle(t);
     final sky = t.widget<SkyWidget>(find.byKey(const Key('sky')));
     final lights = sky.engine.blessings;
     expect(lights, hasLength(1), reason: 'only the recording\'s own light while locked');
