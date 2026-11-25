@@ -218,6 +218,30 @@ void main() {
       expect(t.takeException(), isNull);
     });
 
+    testWidgets('opened again by its host: back closes it, and the next opening starts afresh', (t) async {
+      final share = _ThrowingFile();
+      await _show(t, _ShareHost(share: share, links: null, onSent: (_, _) {}, reopens: true));
+      final host = t.state<_ShareHostState>(find.byType(_ShareHost));
+      await t.tap(find.byKey(const Key('share-send')));
+      await t.pump();
+      await t.tap(find.byKey(const Key('share-file')));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 400));
+      expect(host.on, isTrue, reason: 'the host knows the sheet is up');
+      expect(t.widget<Sheet>(find.byType(Sheet)).on, isTrue);
+      expect(find.text(Strings.fileNotSent), findsOneWidget);
+      // Android back, or leaving the reading page: the host closes it
+      host.close();
+      await t.pump(const Duration(milliseconds: 400));
+      expect(t.widget<Sheet>(find.byType(Sheet)).on, isFalse);
+      // the same blessing again later: the sheet starts at its first step
+      host.show(host.blessing);
+      await t.pump(const Duration(milliseconds: 400));
+      expect(find.text(Strings.fileNotSent), findsNothing);
+      expect(find.byKey(const Key('share-send')), findsOneWidget);
+      expect(t.takeException(), isNull);
+    });
+
     testWidgets('cancelling the system sheet leaves this one closed', (t) async {
       final share = NoShareApi()..completes = false;
       var sent = 0;
@@ -254,10 +278,13 @@ Made _made(String url, String blessingId) => Made(
     );
 
 class _ShareHost extends StatefulWidget {
-  const _ShareHost({required this.share, required this.links, required this.onSent});
+  const _ShareHost({required this.share, required this.links, required this.onSent, this.reopens = false});
   final ShareApi share;
   final Links? links;
   final void Function(Blessing blessing, bool done) onSent;
+
+  /// Opens the sheet again on a failed file, as the reading page does.
+  final bool reopens;
 
   @override
   State<_ShareHost> createState() => _ShareHostState();
@@ -282,6 +309,7 @@ class _ShareHostState extends State<_ShareHost> {
         links: widget.links,
         onClose: close,
         onSent: widget.onSent,
+        onFileFailed: widget.reopens ? () => setState(() => on = true) : null,
       );
 }
 

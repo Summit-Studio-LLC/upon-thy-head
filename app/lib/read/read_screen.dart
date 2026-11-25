@@ -444,6 +444,8 @@ class ReadLayerState extends State<ReadLayer> with SingleTickerProviderStateMixi
               onClose: () => setState(() => _sharing = false),
               onSent: (b, done) => unawaited(_sent(b, done)),
               onYourLinks: widget.onYourLinks,
+              // the file failed: open the sheet again to say so, so back and leaving the page close it
+              onFileFailed: () => setState(() => _sharing = true),
             ),
           ),
         // sent, and passed along: keep a copy here, or delete it (its link, or the file sent, stays)

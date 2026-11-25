@@ -31,6 +31,7 @@ class ShareSheet extends StatefulWidget {
     required this.onClose,
     required this.onSent,
     this.onYourLinks,
+    this.onFileFailed,
   });
 
   final Palette palette;
@@ -49,6 +50,11 @@ class ShareSheet extends StatefulWidget {
   /// "Your links", from the link-made sheet.
   final VoidCallback? onYourLinks;
 
+  /// A file the phone could not send: the host opens the sheet again, which then shows why, with
+  /// the file button, and closes as any sheet does (back, a swipe, leaving the page). Without one,
+  /// the sheet comes back by itself until it is dismissed.
+  final VoidCallback? onFileFailed;
+
   @override
   State<ShareSheet> createState() => ShareSheetState();
 }
@@ -59,7 +65,7 @@ class ShareSheetState extends State<ShareSheet> {
   ShareStep step = ShareStep.choose;
   String? _url;
   LinkTrouble? _trouble;
-  bool _copied = false, _busy = false, _fileFailed = false;
+  bool _copied = false, _busy = false, _fileFailed = false, _reopening = false;
   Timer? _copiedTimer;
 
   // which opening this state belongs to: a result from an earlier one is dropped
@@ -71,10 +77,21 @@ class ShareSheetState extends State<ShareSheet> {
   @override
   void didUpdateWidget(ShareSheet oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // each time it opens it starts again (a link is made only when asked)
-    if (widget.on && !oldWidget.on) _reset();
-    // closing counts too, so a link still being made cannot land on the next blessing
-    if (!widget.on && oldWidget.on) _opening++;
+    // each time it opens it starts again (a link is made only when asked), but for the host
+    // opening it again to show a file that failed
+    if (widget.on && !oldWidget.on) {
+      if (_reopening) {
+        _reopening = false;
+      } else {
+        _reset();
+      }
+    }
+    // closing counts too, so a link still being made cannot land on the next blessing; and a
+    // failure the host showed goes with it
+    if (!widget.on && oldWidget.on) {
+      _opening++;
+      if (widget.onFileFailed != null) _fileFailed = false;
+    }
     // a different blessing, or none while the phone is locked, is not this failure
     if (widget.blessing?.id != oldWidget.blessing?.id) _fileFailed = false;
   }
@@ -185,6 +202,13 @@ class ShareSheetState extends State<ShareSheet> {
         _busy = false;
         _fileFailed = true;
       });
+      final reopen = widget.onFileFailed;
+      if (reopen != null) {
+        // the host's next build opens the sheet as it was; if it does not, the next opening is new
+        _reopening = true;
+        reopen();
+        WidgetsBinding.instance.addPostFrameCallback((_) => _reopening = false);
+      }
       SemanticsService.sendAnnouncement(View.of(context), Strings.fileNotSent, TextDirection.ltr);
       return;
     }
@@ -243,7 +267,7 @@ class ShareSheetState extends State<ShareSheet> {
     return Sheet(
       palette: p,
       // a file the phone refused comes back on its own; with no blessing (locked) it stays hidden
-      on: (widget.on || _fileFailed) && b != null,
+      on: (widget.on || (_fileFailed && widget.onFileFailed == null)) && b != null,
       barrier: true,
       label: Strings.shareTitle,
       panelKey: const Key('share-sheet'),
