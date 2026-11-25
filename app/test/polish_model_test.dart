@@ -188,11 +188,18 @@ void main() {
       expect(applied(t, check(t, 'that there will be peace in their home')), 'that there will be peace in their home');
     });
 
-    test('a refused change elsewhere does not block a good mend', () {
+    // A mend to a word the same answer replaces elsewhere looks exactly like a move (next test), so
+    // it is refused even when that other change is refused: the words stay as spoken (rule 3).
+    test('a mend to a word the answer replaces elsewhere is refused', () {
       const s = 'The Lord will heel you, and heal will come to your home.';
       final r = applied(s, check(s, 'The Lord will heal you, and help will come to your home.'));
-      expect(r, contains('will heal you'));
-      expect(r, contains('and heal will come'));
+      expect(r, s);
+    });
+
+    test('a rotation of words is refused, even when only one of its changes would pass alone', () {
+      const s = 'I bless you with light in your home and sight in your work and comfort in your heart.';
+      final r = applied(s, check(s, 'I bless you with sight in your home and comfort in your work and light in your heart.'));
+      expect(r, s);
     });
 
     test('numbers in the plural and Spanish hundreds are numbers', () {
@@ -219,6 +226,8 @@ void main() {
         ('Your house stands at ١٢٣ on the long road home.', 'Your house stands at ١٢٤ on the long road home.', 'en'),
         ('Chapter II tells of your faith in the years ahead.', 'Chapter III tells of your faith in the years ahead.', 'en'),
         ('Your strength will grow 3.5 percent each year ahead.', 'Your strength will grow 3–5 percent each year ahead.', 'en'),
+        ('The cold will be -5 degrees this winter ahead.', 'The cold will be 5 degrees this winter ahead.', 'en'),
+        ('Celebrarás tu sesentésimo cumpleaños con tu familia.', 'Celebrarás tu setentésimo cumpleaños con tu familia.', 'es'),
       ]) {
         expect(applied(s, check(s, m, lang: lang)), s, reason: m);
       }

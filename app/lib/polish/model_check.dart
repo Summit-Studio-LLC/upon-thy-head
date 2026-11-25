@@ -41,10 +41,13 @@ class ModelCheck {
     final pair = List<int>.filled(a.length, -1);
     // Spoken words this answer replaces. A new word that is one of them was
     // moved, not misheard: "light" and "sight" swapped is two such moves, and
-    // each one looks like a single mishearing when judged on its own. Only a
-    // replacement that would pass on its own counts (a refused one elsewhere
-    // must not block a good mend), and never words that sound the same:
-    // "your" and "you're" mended both ways round in one piece is two mends.
+    // each one looks like a single mishearing when judged on its own. Every
+    // replacement counts, also one refused on its own: in a rotation ("light,
+    // sight, comfort" to "sight, comfort, light") the refused ones are what
+    // show the passing one is a move. So a good mend to a word the answer also
+    // replaces elsewhere is refused too; the words then stay as spoken. Never
+    // words that sound the same: "your" and "you're" mended both ways round in
+    // one piece is two mends.
     final replaced = <String>{};
     for (final o in ops) {
       // a spoken word the answer leaves out may be the one it moved ("sight" taken from the end and
@@ -53,8 +56,7 @@ class ModelCheck {
       if (o.kind != _Op.swap) continue;
       final from = _fold(a[o.i].text), to = _fold(b[o.j].text);
       if (from == to || homophones[lang]!.any((set) => set.contains(from) && set.contains(to))) continue;
-      final before = o.i == 0 ? null : spoken.substring(a[o.i - 1].end, a[o.i].start);
-      if (_swapOk(a[o.i].text, b[o.j].text, lang, nameSet, before)) replaced.add(from);
+      replaced.add(from);
     }
     for (var k = 0; k < ops.length; k++) {
       final o = ops[k];
@@ -97,6 +99,9 @@ class ModelCheck {
       final was = spokenGap(i);
       final now = suggestedGap(i);
       if (now == null) continue;
+      // nor is a sign before a number: "-5" is not "5"
+      final sign = RegExp(r'[-−+±]$');
+      if (i + 1 < a.length && isNumber(a[i + 1].text) && (sign.hasMatch(was) || sign.hasMatch(now))) continue;
       final g = _gapOk(was, now, edge: i < 0 || i + 1 >= a.length);
       if (g != null && g != was) gap[i + 1] = g;
     }
@@ -288,7 +293,10 @@ class ModelCheck {
     // avo) and ordinals ("trillonesimo", a number + esimo)
     if (w.endsWith('s') && w.length > 1 && _ordinal(w.substring(0, w.length - 1))) return true;
     for (final end in ['avo', 'ava', 'esimo', 'esima']) {
-      if (w.endsWith(end) && w.length > end.length && numberWords.contains(w.substring(0, w.length - end.length))) return true;
+      if (!w.endsWith(end) || w.length <= end.length) continue;
+      final base = w.substring(0, w.length - end.length);
+      // "sesentesimo" is sesenta + esimo
+      if (numberWords.contains(base) || numberWords.contains('${base}a')) return true;
     }
     return false;
   }
@@ -455,7 +463,9 @@ class ModelCheck {
     'millon', 'primero', 'primera', 'segundo', 'segunda', 'tercero', 'tercera', 'cuarto', 'cuarta', 'quinto', 'quinta', //
     'sexto', 'sexta', 'septimo', 'septima', 'octavo', 'octava', 'noveno', 'novena', 'decimo', 'decima', //
     'undecimo', 'undecima', 'duodecimo', 'duodecima', 'vigesimo', 'vigesima', 'trigesimo', 'trigesima', //
-    'centesimo', 'centesima', 'milesimo', 'milesima', //
+    'centesimo', 'centesima', 'milesimo', 'milesima', 'cuadragesimo', 'cuadragesima', 'quincuagesimo', //
+    'quincuagesima', 'sexagesimo', 'sexagesima', 'septuagesimo', 'septuagesima', 'octogesimo', //
+    'octogesima', 'nonagesimo', 'nonagesima', //
     'veintiuno', 'veintiuna', 'veintidos', 'veintitres', 'veinticuatro', 'veinticinco', 'veintiseis', //
     'veintisiete', 'veintiocho', 'veintinueve', 'doscientos', 'doscientas', 'trescientos', 'trescientas', //
     'cuatrocientos', 'cuatrocientas', 'quinientos', 'quinientas', 'seiscientos', 'seiscientas', //
