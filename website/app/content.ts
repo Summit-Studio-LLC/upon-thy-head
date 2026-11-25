@@ -99,7 +99,7 @@ export const en = {
       },
       {
         title: "Free.",
-        body: "No ads and no account. In English and Spanish, on iPhone, iPad and Android.",
+        body: "No ads and no account. In English and Spanish, on iPhone and iPad, and coming soon to Android.",
       },
     ],
   },
@@ -266,7 +266,7 @@ export const en = {
             "The microphone, only while you are recording a blessing. The sound is written down by the phone itself. It is not sent to us, to Apple, to Google or to anyone else. On Android the app downloads a speech model once, the first time it is needed; after that the writing needs no connection.",
           ],
           [
-            "Your location, once, if you allow it, and only roughly. It is used to set the sky to the place where your first blessing was given. It is kept on the phone and never sent anywhere. The app works without it.",
+            "Your location, once, if you allow it, and only roughly. It is used to set the sky to the place where your first blessing was given. It is kept on the phone. If you share a blessing as a link or a file, or hand over a family member’s blessings by link, the rough place where each was given goes with it; in a link it is inside the locked copy, which we cannot read. The app works without it.",
           ],
           [
             "Face ID, your fingerprint or your screen lock, to open the app. The phone does the checking and tells the app only yes or no.",
