@@ -1,7 +1,11 @@
+import 'dart:convert';
+
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:upon_thy_head/data/blessing.dart';
 import 'package:upon_thy_head/data/samples.dart';
 import 'package:upon_thy_head/polish/change.dart';
+import 'package:upon_thy_head/share/blessing_file.dart';
 import 'package:upon_thy_head/share/share.dart';
 import 'package:upon_thy_head/strings.dart';
 
@@ -105,6 +109,51 @@ void main() {
       expect(name.runes.length, lessThan(140));
       expect(name.codeUnits.length, lessThan(255));
       expect(name, isNot(contains('  ')));
+    });
+
+    test('a title of many emoji stays under 255 bytes, cut on a whole character', () {
+      // one prayer is a single character and four UTF-8 bytes; seventy fit the old character cap and miss the byte cap
+      const prayer = '\u{1F64F}';
+      final name = blessingFileName(shareFileName(plain(title: prayer * 70), en));
+      expect(utf8.encode(name).length, lessThanOrEqualTo(255));
+      final mark = name.indexOf('…');
+      expect(mark, greaterThan(0));
+      final head = name.substring(0, mark);
+      expect(head.characters.every((c) => c == prayer), isTrue);
+      expect(utf8.encode(head).length, lessThanOrEqualTo(150));
+    });
+
+    test('a long Spanish title of accented letters is cut on a character, under 255 bytes', () {
+      const enye = '\u00F1';
+      final name = blessingFileName(shareFileName(plain(title: enye * 80), es));
+      expect(utf8.encode(name).length, lessThanOrEqualTo(255));
+      final mark = name.indexOf('…');
+      expect(mark, greaterThan(0));
+      final head = name.substring(0, mark);
+      expect(head.characters.every((c) => c == enye), isTrue);
+      expect(utf8.encode(head).length, lessThanOrEqualTo(150));
+      // a sentence is still cut at a word, and an accented letter is never left half-written
+      final phrase = List.filled(12, 'José María Núñez').join(' ');
+      final sentence = blessingFileName(shareFileName(plain(title: phrase), es));
+      expect(utf8.encode(sentence).length, lessThanOrEqualTo(255));
+      final cut = sentence.indexOf('…');
+      expect(cut, greaterThan(0));
+      final words = sentence.substring(0, cut);
+      expect(phrase.characters.take(words.characters.length).string, words);
+      expect(phrase.characters.elementAt(words.characters.length), ' ');
+    });
+
+    test('a repeated family emoji is never split, and the file name stays under 255 bytes', () {
+      // man + ZWJ + woman + ZWJ + girl + ZWJ + boy: one character, several runes
+      const family = '\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}';
+      expect(family.characters.length, 1);
+      final name = blessingFileName(shareFileName(plain(title: family * 16), en));
+      expect(utf8.encode(name).length, lessThanOrEqualTo(255));
+      final mark = name.indexOf('…');
+      expect(mark, greaterThan(0));
+      final head = name.substring(0, mark);
+      expect(head.characters.every((c) => c == family), isTrue);
+      expect(head.endsWith('\u200D'), isFalse);
     });
   });
 

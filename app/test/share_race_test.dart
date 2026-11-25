@@ -1,0 +1,313 @@
+// A link finished after the sheet was closed and opened again must not be sent as the blessing
+// (or the person) now on screen, and a file the phone could not hand over must say so.
+//
+//   flutter test test/share_race_test.dart
+
+import 'dart:async';
+
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart' as m;
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:upon_thy_head/data/blessing.dart';
+import 'package:upon_thy_head/data/samples.dart';
+import 'package:upon_thy_head/data/sent_link.dart';
+import 'package:upon_thy_head/data/store.dart';
+import 'package:upon_thy_head/people/hand_over_sheet.dart';
+import 'package:upon_thy_head/people/person.dart';
+import 'package:upon_thy_head/share/link_crypto.dart';
+import 'package:upon_thy_head/share/link_service.dart';
+import 'package:upon_thy_head/share/links.dart';
+import 'package:upon_thy_head/share/share.dart';
+import 'package:upon_thy_head/share/share_sheet.dart';
+import 'package:upon_thy_head/strings.dart';
+import 'package:upon_thy_head/theme.dart';
+import 'package:upon_thy_head/widgets/sheet.dart';
+
+import 'support/semantics.dart';
+
+const _p = Palette.lamplight;
+
+void main() {
+  tearDown(() => Strings.use(UiLanguage.english));
+
+  group('a delayed link', () {
+    testWidgets('a link made for blessing A is not sent while blessing B is open', (t) async {
+      final links = _HoldLinks();
+      final share = NoShareApi();
+      final sent = <String>[];
+      final a = sampleBlessings().firstWhere((b) => b.id == 'surgery');
+      final b = sampleBlessings().firstWhere((b) => b.id == 'job');
+      final aUrl = 'https://uponthyhead.app/b/${'A' * 22}#${'k' * 43}';
+      await _show(t, _ShareHost(share: share, links: links, onSent: (blessing, _) => sent.add(blessing.id)));
+      final host = t.state<_ShareHostState>(find.byType(_ShareHost));
+
+      await t.tap(find.byKey(const Key('share-send')));
+      await t.pump();
+      host.close();
+      await t.pump();
+      host.show(b);
+      await t.pump();
+      links.waiting.single.complete(_made(aUrl, a.id));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 600));
+      await t.pump();
+
+      if (find.byKey(const Key('share-send-link')).evaluate().isNotEmpty) {
+        await t.ensureVisible(find.byKey(const Key('share-send-link')));
+        await t.tap(find.byKey(const Key('share-send-link')));
+        await t.pump();
+        await t.pump();
+      }
+      expect(share.links, isNot(contains(aUrl)));
+      expect(sent, isEmpty);
+      expect(find.byKey(const Key('share-made')), findsNothing);
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('a ring link made for person A is not shared as person B', (t) async {
+      final gate = Completer<MakeResult>();
+      final shared = <(String, String)>[];
+      final sent = <String>[];
+      final aUrl = 'https://uponthyhead.app/b/${'R' * 22}#${'k' * 43}';
+      await _show(
+        t,
+        _HandHost(
+          onMake: (_) => gate.future,
+          onShare: (url, title) async {
+            shared.add((url, title));
+            return true;
+          },
+          onSent: sent.add,
+        ),
+      );
+      final host = t.state<_HandHostState>(find.byType(_HandHost));
+
+      await t.tap(find.byKey(const Key('hand-over-send')));
+      await t.pump();
+      host.close();
+      await t.pump();
+      host.show(Person(id: 'noah', name: 'Noah'), kept: 'Mom');
+      await t.pump();
+      gate.complete(_made(aUrl, 'ring:emma'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 600));
+      await t.pump();
+
+      expect(shared, isEmpty);
+      expect(sent, isEmpty);
+      expect(find.byKey(const Key('hand-over-sent')), findsNothing);
+      expect(t.takeException(), isNull);
+    });
+  });
+
+  group('a file the phone could not send', () {
+    for (final lang in UiLanguage.values) {
+      testWidgets('the sheet comes back with ${lang.name} fileNotSent, and the button can be pressed again', (t) async {
+        Strings.use(lang);
+        final handle = t.ensureSemantics();
+        final share = _ThrowingFile();
+        await _show(t, _ShareHost(share: share, links: null, onSent: (_, _) {}));
+        await t.tap(find.byKey(const Key('share-send')));
+        await t.pump();
+        await t.tap(find.byKey(const Key('share-file')));
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 400));
+
+        expect(find.text(Strings.fileNotSent), findsOneWidget);
+        expect(t.widget<Sheet>(find.byType(Sheet)).on, isTrue);
+        expect(unpressable(t), isEmpty);
+        expect(pressable(t), contains(Strings.sendFile));
+        await activate(t, Strings.sendFile);
+        await t.pump();
+        expect(share.calls.where((c) => c == 'file'), hasLength(2));
+        expect(find.text(Strings.fileNotSent), findsOneWidget);
+        expect(t.takeException(), isNull);
+        handle.dispose();
+      });
+    }
+
+    testWidgets('cancelling the system sheet leaves this one closed', (t) async {
+      final share = NoShareApi()..completes = false;
+      var sent = 0;
+      await _show(t, _ShareHost(share: share, links: null, onSent: (_, _) => sent++));
+      await t.tap(find.byKey(const Key('share-send')));
+      await t.pump();
+      await t.tap(find.byKey(const Key('share-file')));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 400));
+
+      expect(t.widget<Sheet>(find.byType(Sheet)).on, isFalse);
+      expect(find.text(Strings.fileNotSent), findsNothing);
+      expect(sent, 1);
+      expect(t.takeException(), isNull);
+    });
+  });
+}
+
+Future<void> _show(WidgetTester t, Widget page) async {
+  t.view.physicalSize = const Size(402, 874) * 3;
+  t.view.devicePixelRatio = 3;
+  addTearDown(t.view.reset);
+  await t.pumpWidget(CupertinoApp(
+    localizationsDelegates: const [m.DefaultMaterialLocalizations.delegate, DefaultCupertinoLocalizations.delegate, DefaultWidgetsLocalizations.delegate],
+    builder: (context, child) => MediaQuery(data: MediaQuery.of(context).copyWith(disableAnimations: true), child: child!),
+    home: ColoredBox(color: _p.ground, child: page),
+  ));
+  await t.pump();
+}
+
+Made _made(String url, String blessingId) => Made(
+      url: url,
+      link: SentLink(id: 'A' * 22, blessingId: blessingId, title: 'A', sent: DateTime.utc(2026, 11, 1), expires: DateTime.utc(2026, 12, 1)),
+    );
+
+class _ShareHost extends StatefulWidget {
+  const _ShareHost({required this.share, required this.links, required this.onSent});
+  final ShareApi share;
+  final Links? links;
+  final void Function(Blessing blessing, bool done) onSent;
+
+  @override
+  State<_ShareHost> createState() => _ShareHostState();
+}
+
+class _ShareHostState extends State<_ShareHost> {
+  bool on = true;
+  Blessing blessing = sampleBlessings().firstWhere((b) => b.id == 'surgery');
+
+  void close() => setState(() => on = false);
+  void show(Blessing next) => setState(() {
+        on = true;
+        blessing = next;
+      });
+
+  @override
+  Widget build(BuildContext context) => ShareSheet(
+        palette: _p,
+        on: on,
+        blessing: blessing,
+        share: widget.share,
+        links: widget.links,
+        onClose: close,
+        onSent: widget.onSent,
+      );
+}
+
+class _HandHost extends StatefulWidget {
+  const _HandHost({required this.onMake, required this.onShare, required this.onSent});
+  final Future<MakeResult> Function(String keptBy) onMake;
+  final Future<bool> Function(String url, String title) onShare;
+  final void Function(String keptBy) onSent;
+
+  @override
+  State<_HandHost> createState() => _HandHostState();
+}
+
+class _HandHostState extends State<_HandHost> {
+  bool on = true;
+  Person person = Person(id: 'emma', name: 'Emma');
+  String keptBy = 'Dad';
+
+  void close() => setState(() => on = false);
+  void show(Person next, {required String kept}) => setState(() {
+        on = true;
+        person = next;
+        keptBy = kept;
+      });
+
+  @override
+  Widget build(BuildContext context) => HandOverSheet(
+        palette: _p,
+        on: on,
+        person: person,
+        countLine: 'Five blessings',
+        keptBy: keptBy,
+        onMake: widget.onMake,
+        onShare: widget.onShare,
+        onSent: widget.onSent,
+        onClose: close,
+        onDelete: () {},
+      );
+}
+
+/// [Links.make] waits until the test completes it. Nothing else is called.
+class _HoldLinks extends Links {
+  _HoldLinks() : super(store: _NoStore(), crypto: _NoCrypto(), secrets: MemorySecrets(), service: _NoService());
+
+  final waiting = <Completer<MakeResult>>[];
+
+  @override
+  Future<MakeResult> make(Blessing b) {
+    final c = Completer<MakeResult>();
+    waiting.add(c);
+    return c.future;
+  }
+}
+
+class _ThrowingFile extends NoShareApi {
+  @override
+  Future<bool> file(String fileName, Uint8List bytes, String title) async {
+    calls.add('file');
+    throw PlatformException(code: 'file');
+  }
+}
+
+class _NoStore implements BlessingStore {
+  @override
+  Future<void> addLink(SentLink link) async {}
+  @override
+  Future<void> addPerson(Person p) async {}
+  @override
+  String? audioPath(Blessing b) => null;
+  @override
+  Future<List<String>> allTags() async => const [];
+  @override
+  Future<void> close() async {}
+  @override
+  Future<int> count() async => 0;
+  @override
+  Future<void> create(Blessing b) async {}
+  @override
+  Future<void> delete(String id) async {}
+  @override
+  Future<void> eraseAudio(Blessing b) async {}
+  @override
+  Future<Blessing?> get(String id) async => null;
+  @override
+  Future<List<SentLink>> links() async => const [];
+  @override
+  Future<List<Blessing>> list({Ownership? ownership}) async => const [];
+  @override
+  Future<List<Person>> people() async => const [];
+  @override
+  Future<void> removeLink(String id) async {}
+  @override
+  Future<void> removePerson(String id) async {}
+  @override
+  Future<void> setLinkStopped(String id, DateTime at) async {}
+  @override
+  Future<void> update(Blessing b) async {}
+  @override
+  Future<void> updatePerson(Person p) async {}
+  @override
+  Future<void> writeWords(String id, {required String words, required WordsStatus status}) async {}
+}
+
+class _NoCrypto implements LinkCrypto {
+  @override
+  Future<Uint8List?> open(Uint8List locked, Uint8List key) async => null;
+  @override
+  Future<Uint8List> random(int count) async => Uint8List(count);
+  @override
+  Future<Uint8List> seal(Uint8List plain, Uint8List key, Uint8List nonce) async => Uint8List(0);
+}
+
+class _NoService implements LinkService {
+  @override
+  Future<CreateResult> create(Uint8List locked) async => const CreateFailed(LinkTrouble.offline);
+  @override
+  Future<ReadResult> read(String id) async => const ReadFailed(LinkTrouble.offline);
+  @override
+  Future<StopResult> stop(String id, String stopToken) async => StopResult.failed;
+}

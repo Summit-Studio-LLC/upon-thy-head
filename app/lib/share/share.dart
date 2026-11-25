@@ -1,5 +1,7 @@
-import 'package:flutter/foundation.dart';
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 
 import '../data/blessing.dart';
 import '../strings.dart';
@@ -43,8 +45,12 @@ String shareText(Blessing b, [Words? words]) {
 /// Characters a file name cannot hold (on iOS, macOS, Windows and in most apps that receive one).
 final _unsafe = RegExp(r'[/\\:*?"<>|\u0000-\u001f\u007f]');
 
-/// The longest title kept in a file name, in characters (the whole name stays well under 255 bytes).
+/// The longest title kept in a file name, in characters.
 const fileTitleMax = 100;
+
+/// UTF-8 bytes kept of that title. An emoji is four bytes, and the date, the ellipsis and
+/// ".blessing" sit beside it; 150 leaves the whole name under the file system's 255.
+const _fileTitleMaxBytes = 150;
 
 /// "Comfort before surgery, March 3, 2026.pdf": the title and the date, with what a file name
 /// cannot hold taken out ("/" and ":" become spaces, so words stay apart).
@@ -53,17 +59,32 @@ String shareFileName(Blessing b, [Words? words]) {
   var t = shareTitle(b, w).replaceAll(_unsafe, ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
   // a name starting with a dot is hidden on a Mac
   t = t.replaceFirst(RegExp(r'^[.\s]+'), '').replaceFirst(RegExp(r'[.\s]+$'), '');
-  final runes = t.runes.toList();
-  if (runes.length > fileTitleMax) {
-    var cut = String.fromCharCodes(runes.take(fileTitleMax));
-    final space = cut.lastIndexOf(' ');
-    if (space > fileTitleMax * .6) cut = cut.substring(0, space);
-    t = '${cut.replaceFirst(RegExp(r'[\s,.;-]+$'), '')}…';
-  }
+  t = _fitTitle(t);
   if (t.isEmpty) t = w.untitled;
   // "…, March 3, 2026.pdf", "…, August 1998.pdf", "…, 1998.pdf"
   final date = b.precision == DatePrecision.day || b.precision == DatePrecision.unset ? w.fullDate(b.local) : shareDate(b, w);
   return '$t, $date.pdf';
+}
+
+/// Cut [t] on a word, and only on a whole character, once it is past [fileTitleMax] characters or
+/// [_fileTitleMaxBytes] UTF-8 bytes. A title already inside both is returned unchanged, so a short
+/// name stays as it was.
+String _fitTitle(String t) {
+  if (t.runes.length <= fileTitleMax && utf8.encode(t).length <= _fileTitleMaxBytes) return t;
+  final buf = StringBuffer();
+  var runes = 0, bytes = 0;
+  for (final c in t.characters) {
+    final nextRunes = runes + c.runes.length;
+    final nextBytes = bytes + utf8.encode(c).length;
+    if (nextRunes > fileTitleMax || nextBytes > _fileTitleMaxBytes) break;
+    buf.write(c);
+    runes = nextRunes;
+    bytes = nextBytes;
+  }
+  var cut = buf.toString();
+  final space = cut.lastIndexOf(' ');
+  if (space > fileTitleMax * .6) cut = cut.substring(0, space);
+  return '${cut.replaceFirst(RegExp(r'[\s,.;-]+$'), '')}…';
 }
 
 /// What the native side lays out as the PDF.

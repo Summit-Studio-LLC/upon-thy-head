@@ -75,6 +75,9 @@ class HandOverSheetState extends State<HandOverSheet> {
   String? _url, _trouble;
   bool _busy = false;
 
+  // which opening this state belongs to: a result from an earlier one is dropped
+  int _opening = 0;
+
   /// Tests: the link made.
   String? get debugUrl => _url;
 
@@ -89,7 +92,11 @@ class HandOverSheetState extends State<HandOverSheet> {
     super.didUpdateWidget(oldWidget);
     // each time it opens it starts again
     if (widget.on && !oldWidget.on) _reset();
-    if (!widget.on && oldWidget.on) _focus.unfocus();
+    if (!widget.on && oldWidget.on) {
+      _focus.unfocus();
+      // closing counts too, so a link still being made cannot go out as the next person
+      _opening++;
+    }
   }
 
   void _reset() {
@@ -97,7 +104,11 @@ class HandOverSheetState extends State<HandOverSheet> {
     _keptBy.text = widget.keptBy;
     _url = _trouble = null;
     _busy = false;
+    _opening++;
   }
+
+  /// This opening, still showing this person. A late result from another one touches nothing.
+  bool _still(int opening, String personId) => mounted && widget.on && _opening == opening && widget.person?.id == personId;
 
   @override
   void dispose() {
@@ -109,7 +120,9 @@ class HandOverSheetState extends State<HandOverSheet> {
   String get _name => widget.person?.name ?? '';
 
   Future<void> _send() async {
-    if (_busy || widget.person == null) return;
+    final person = widget.person;
+    if (_busy || person == null) return;
+    final opening = _opening, personId = person.id, kept = _keptBy.text.trim(), name = person.name;
     _focus.unfocus();
     setState(() {
       _busy = true;
@@ -119,14 +132,15 @@ class HandOverSheetState extends State<HandOverSheet> {
     final started = DateTime.now();
     MakeResult r;
     try {
-      r = await widget.onMake(_keptBy.text.trim());
+      r = await widget.onMake(kept);
     } catch (e) {
       debugPrint('hand over: could not make the link (${e.runtimeType})');
       r = const NotMade(LinkTrouble.offline);
     }
+    if (!_still(opening, personId)) return;
     final shown = DateTime.now().difference(started);
     if (shown < const Duration(milliseconds: 500)) await Future<void>.delayed(const Duration(milliseconds: 500) - shown);
-    if (!mounted || !widget.on) return;
+    if (!_still(opening, personId)) return;
     switch (r) {
       case Made(:final url):
         _url = url;
@@ -139,7 +153,7 @@ class HandOverSheetState extends State<HandOverSheet> {
           _trouble = switch (trouble) {
             LinkTrouble.slowDown => Strings.linkSlowDown,
             LinkTrouble.full => Strings.linkFull,
-            LinkTrouble.tooBig => Strings.ringTooBig(_name),
+            LinkTrouble.tooBig => Strings.ringTooBig(name),
             LinkTrouble.unavailable => Strings.linkUnavailable,
             LinkTrouble.offline => Strings.offLine,
           };
@@ -150,18 +164,19 @@ class HandOverSheetState extends State<HandOverSheet> {
   /// The system share sheet with the link; sent, the keep-or-delete question; not, the link stays
   /// here to send when they are ready (it is in Your links meanwhile).
   Future<void> _share() async {
-    final url = _url;
-    if (url == null || _busy) return;
+    final url = _url, personId = widget.person?.id;
+    if (url == null || personId == null || _busy) return;
+    final opening = _opening, name = _name, kept = _keptBy.text.trim();
     _busy = true;
     var done = false;
     try {
-      done = await widget.onShare(url, Strings.ringOf(_name));
+      done = await widget.onShare(url, Strings.ringOf(name));
     } catch (e) {
       debugPrint('hand over: $e');
     }
+    if (!_still(opening, personId) || !mounted) return;
     _busy = false;
-    if (!mounted || !widget.on) return;
-    if (done) widget.onSent(_keptBy.text.trim());
+    if (done) widget.onSent(kept);
     setState(() => step = done ? HandOverStep.sent : HandOverStep.made);
     if (done) SemanticsService.sendAnnouncement(View.of(context), Strings.ringSent, TextDirection.ltr);
   }

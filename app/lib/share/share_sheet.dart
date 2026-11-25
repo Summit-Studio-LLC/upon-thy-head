@@ -59,8 +59,11 @@ class ShareSheetState extends State<ShareSheet> {
   ShareStep step = ShareStep.choose;
   String? _url;
   LinkTrouble? _trouble;
-  bool _copied = false, _busy = false;
+  bool _copied = false, _busy = false, _fileFailed = false;
   Timer? _copiedTimer;
+
+  // which opening this state belongs to: a result from an earlier one is dropped
+  int _opening = 0;
 
   /// Tests: the link on the sheet.
   String? get debugUrl => _url;
@@ -70,6 +73,10 @@ class ShareSheetState extends State<ShareSheet> {
     super.didUpdateWidget(oldWidget);
     // each time it opens it starts again (a link is made only when asked)
     if (widget.on && !oldWidget.on) _reset();
+    // closing counts too, so a link still being made cannot land on the next blessing
+    if (!widget.on && oldWidget.on) _opening++;
+    // a different blessing, or none while the phone is locked, is not this failure
+    if (widget.blessing?.id != oldWidget.blessing?.id) _fileFailed = false;
   }
 
   void _reset() {
@@ -78,7 +85,15 @@ class ShareSheetState extends State<ShareSheet> {
     _trouble = null;
     _copied = false;
     _busy = false;
+    _fileFailed = false;
+    _opening++;
   }
+
+  /// This opening, still showing this blessing. A late result from another one touches nothing.
+  bool _still(int opening, String id) => mounted && widget.on && _opening == opening && widget.blessing?.id == id;
+
+  /// The file's own close bumps the opening by one, so that one step still belongs to this send.
+  bool _fileStill(int opening, String id) => mounted && widget.blessing?.id == id && (_opening == opening || _opening == opening + 1);
 
   @override
   void dispose() {
@@ -90,6 +105,7 @@ class ShareSheetState extends State<ShareSheet> {
     final b = widget.blessing, links = widget.links;
     if (b == null || _busy) return;
     if (links == null) return setState(() => step = ShareStep.offline);
+    final opening = _opening, id = b.id;
     setState(() {
       _busy = true;
       step = ShareStep.making;
@@ -102,10 +118,11 @@ class ShareSheetState extends State<ShareSheet> {
       debugPrint('link: could not make one (${e.runtimeType})');
       r = const NotMade(LinkTrouble.offline);
     }
+    if (!_still(opening, id)) return;
     // long enough to be read as a step, never a wait
     final shown = DateTime.now().difference(started);
     if (shown < const Duration(milliseconds: 500)) await Future<void>.delayed(const Duration(milliseconds: 500) - shown);
-    if (!mounted || !widget.on) return;
+    if (!_still(opening, id)) return;
     setState(() {
       _busy = false;
       switch (r) {
@@ -123,6 +140,7 @@ class ShareSheetState extends State<ShareSheet> {
   Future<void> _sendLink() async {
     final b = widget.blessing, url = _url;
     if (b == null || url == null || _busy) return;
+    final opening = _opening, id = b.id;
     _busy = true;
     var done = false;
     try {
@@ -130,8 +148,8 @@ class ShareSheetState extends State<ShareSheet> {
     } catch (e) {
       debugPrint('share: $e');
     }
+    if (!_still(opening, id)) return;
     _busy = false;
-    if (!mounted) return;
     widget.onClose();
     widget.onSent(b, done);
   }
@@ -139,7 +157,11 @@ class ShareSheetState extends State<ShareSheet> {
   Future<void> _sendFile() async {
     final b = widget.blessing;
     if (b == null || _busy) return;
-    _busy = true;
+    final opening = _opening, id = b.id;
+    setState(() {
+      _busy = true;
+      _fileFailed = false;
+    });
     final w = Strings.wordsFor(Strings.language);
     // the app's sheet goes; the system's opens with the one file
     widget.onClose();
@@ -148,9 +170,23 @@ class ShareSheetState extends State<ShareSheet> {
       done = await widget.share.file(blessingFileName(shareFileName(b, w)), BlessingRecord.of(b).toFileBytes(), shareTitle(b, w));
     } catch (e) {
       debugPrint('share: $e');
+      // a later opening, or another blessing, is left alone: this one comes back to try again
+      if (!_fileStill(opening, id)) return;
+      setState(() {
+        _busy = false;
+        _fileFailed = true;
+      });
+      return;
     }
+    if (!_fileStill(opening, id)) return;
     _busy = false;
+    // cancelled is not a failure: the sheet stays closed
     widget.onSent(b, done);
+  }
+
+  void _dismiss() {
+    if (_fileFailed) setState(() => _fileFailed = false);
+    widget.onClose();
   }
 
   Future<void> _words({required bool pdf}) async {
@@ -195,12 +231,13 @@ class ShareSheetState extends State<ShareSheet> {
     );
     return Sheet(
       palette: p,
-      on: widget.on && b != null,
+      // a file the phone refused comes back on its own; with no blessing (locked) it stays hidden
+      on: (widget.on || _fileFailed) && b != null,
       barrier: true,
       label: Strings.shareTitle,
       panelKey: const Key('share-sheet'),
       // while the link is being made, a stray tap does not throw it away
-      onDismiss: step == ShareStep.making ? null : widget.onClose,
+      onDismiss: step == ShareStep.making ? null : _dismiss,
       // With Reduce Motion the sheet simply takes its new size. (An AnimatedSize with no duration
       // is not the way: it marks itself for layout during its own layout, and Flutter throws.)
       child: still
@@ -377,13 +414,15 @@ class ShareSheetState extends State<ShareSheet> {
   }
 
   Widget _noLink(Palette p) {
-    final line = switch (_trouble) {
-      LinkTrouble.slowDown => Strings.linkSlowDown,
-      LinkTrouble.full => Strings.linkFull,
-      LinkTrouble.tooBig => Strings.linkTooBig,
-      LinkTrouble.unavailable => Strings.linkUnavailable,
-      _ => Strings.offLine,
-    };
+    final line = _fileFailed
+        ? Strings.fileNotSent
+        : switch (_trouble) {
+            LinkTrouble.slowDown => Strings.linkSlowDown,
+            LinkTrouble.full => Strings.linkFull,
+            LinkTrouble.tooBig => Strings.linkTooBig,
+            LinkTrouble.unavailable => Strings.linkUnavailable,
+            _ => Strings.offLine,
+          };
     return Column(key: const Key('share-offline'), crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         SizedBox(width: 24, height: 24, child: GlyphIcon(Glyph.offline, color: p.ink3)),
