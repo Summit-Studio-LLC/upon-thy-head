@@ -26,7 +26,8 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // an iPad names itself in the app's words (strings_ipad.dart)
   Strings.iPad = Strings.detectIPad();
-  // the app's words follow the phone's first language (iOS restarts the app when it changes)
+  // the app's words follow the phone's first language (iOS restarts the app when it changes;
+  // Android does not, so FollowLanguage follows a change while the app runs)
   Strings.use(UiLanguage.forLocales(WidgetsBinding.instance.platformDispatcher.locales));
   // iPhone stays upright and iPad turns freely: Info.plist says which, per device (ruled 2026-11-16).
   SystemChrome.setSystemUIOverlayStyle(systemBars);
@@ -35,7 +36,51 @@ Future<void> main() async {
   // liquid glass on home's capsule and buttons (package:liquid_glass_widgets): its shaders loaded
   // before the first frame, and its glass dark, as the app is
   await LiquidGlassWidgets.initialize();
-  runApp(glassScope(UponThyHeadApp(store: await openAppStore(seed: seedSamplesFlag, dense: seedSamples == 'dense'))));
+  runApp(glassScope(FollowLanguage(child: UponThyHeadApp(store: await openAppStore(seed: seedSamplesFlag, dense: seedSamples == 'dense')))));
+}
+
+/// The app's words follow the phone's language while the app runs. Android keeps the app running
+/// when the phone's language or the app's own (Settings > Apps > Language) changes, and only tells
+/// Flutter; without this the words stayed in the old language until the app was closed. Every
+/// screen reads its words from [Strings] as it builds, so each one is built again, keeping its state
+/// (a recording in progress goes on).
+class FollowLanguage extends StatefulWidget {
+  const FollowLanguage({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<FollowLanguage> createState() => _FollowLanguageState();
+}
+
+class _FollowLanguageState extends State<FollowLanguage> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeLocales(List<Locale>? locales) {
+    final l = UiLanguage.forLocales(locales ?? WidgetsBinding.instance.platformDispatcher.locales);
+    if (l == Strings.language || !mounted) return;
+    Strings.use(l);
+    void again(Element e) {
+      e.markNeedsBuild();
+      e.visitChildren(again);
+    }
+
+    (context as Element).visitChildren(again);
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// The liquid glass package's scope around the app: its glass always the dark kind, as the app is,
