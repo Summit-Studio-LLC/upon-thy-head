@@ -447,8 +447,10 @@ struct SharedPdf {
 
 /// Blessing files that arrive: tapped in Files, Mail or Messages, or received by AirDrop. iOS hands
 /// the app the file's URL (SceneDelegate); its bytes are read here, up to the limit, and the copy iOS
-/// made inside the app's folders (Documents/Inbox) is removed at once. A file opened in place from
-/// Files stays where it is, untouched. Dart reads the bytes strictly (lib/share/blessing_file.dart).
+/// made inside the app's folders (Documents/Inbox) is removed at once. The Inbox folder itself stays
+/// until every file in that handover has been read, then it is removed: several files arrive together
+/// and all live in that one folder. A file opened in place from Files stays where it is, untouched.
+/// Dart reads the bytes strictly (lib/share/blessing_file.dart).
 ///
 /// Before Dart is ready (the app was launched by the file) they wait here; Dart asks with
 /// `receiving` once the sky is up and is sent each later one with `incoming` {bytes} or {tooLarge}.
@@ -462,6 +464,8 @@ enum BlessingInbox {
       let urls = contexts.filter(\.isFileURL)
       NSLog("receive: launched with %d file(s)", urls.count)
       urls.forEach(receive)
+      // after the whole batch: one file's read must not wipe the folder the others are still in
+      cleanInbox()
       // a universal link (the app was closed), or the simulator's stand-in for one
       let links = (connectionOptions?.userActivities ?? []).compactMap(webLink) + contexts.filter(isTestLink)
       links.forEach(receiveLink)
@@ -477,6 +481,8 @@ enum BlessingInbox {
       let urls = all.filter(\.isFileURL)
       NSLog("receive: opened with %d file(s)", urls.count)
       urls.forEach(receive)
+      // after the whole batch: one file's read must not wipe the folder the others are still in
+      cleanInbox()
       let links = all.filter(isTestLink)
       links.forEach(receiveLink)
       return !urls.isEmpty || !links.isEmpty
@@ -585,8 +591,8 @@ enum BlessingInbox {
   static func removeIfOurs(_ url: URL) {
     let path = url.resolvingSymlinksInPath().path
     guard path.hasPrefix(home + "/") else { return }
+    // this file only. cleanInbox() here would delete the rest of the batch, still unread.
     try? FileManager.default.removeItem(atPath: path)
-    cleanInbox()
   }
 
   /// Documents/Inbox, where iOS puts the copies it hands an app; nothing of ours lives there.
