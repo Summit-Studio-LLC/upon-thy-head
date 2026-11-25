@@ -118,7 +118,11 @@ class ModelStore(private val context: Context, private val changed: (Map<String,
         problem = null
         stopping = false
         state = "downloading"
-        thread = Thread({ run(spec) }, "model-download").also { it.start() }
+        // published before it starts, so the thread's own check (fetch) never mistakes itself for a
+        // replaced one
+        val t = Thread({ run(spec) }, "model-download")
+        thread = t
+        t.start()
         send(spec, true)
     }
 
@@ -272,6 +276,8 @@ class ModelStore(private val context: Context, private val changed: (Map<String,
         state = "checking"
         send(spec, true)
         val sha = sha256(part)
+        // cancelled while checking, and started again: the piece is the new download's now
+        if (thread !== Thread.currentThread()) throw InterruptedException()
         if (part.length() != spec.bytes || !sha.equals(spec.sha256, ignoreCase = true)) {
             part.delete()
             prefs.edit().clear().apply()
