@@ -476,6 +476,18 @@ class SqliteBlessingStore implements BlessingStore {
     final rows = _db.select('SELECT audio FROM blessings WHERE id = ?', [id]);
     _db.execute('DELETE FROM blessings WHERE id = ?', [id]);
     if (rows.isNotEmpty) await _deleteFile(rows.first['audio'] as String);
+    // a draft saved at Amen while its parts could not be joined still has them and its recording
+    // note beside them (record/recovery.dart): gone with it, so it is never rebuilt
+    final dir = audioDir == null ? null : Directory(audioDir!);
+    if (dir == null || !dir.existsSync()) return;
+    for (final e in dir.listSync()) {
+      final n = p.basename(e.path);
+      if (e is File && n.startsWith('$id.') && (n.endsWith('.aac') || n.contains('.recording.json'))) {
+        try {
+          await e.delete();
+        } on FileSystemException catch (_) {}
+      }
+    }
   }
 
   @override

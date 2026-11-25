@@ -11,6 +11,8 @@ import 'package:path/path.dart' as p;
 import 'package:upon_thy_head/data/blessing.dart';
 import 'package:upon_thy_head/data/store.dart';
 import 'package:upon_thy_head/record/recovery.dart';
+import 'package:upon_thy_head/record/session.dart';
+import 'package:upon_thy_head/record/transcriber.dart';
 import 'package:upon_thy_head/sky/astro.dart';
 import 'package:upon_thy_head/strings.dart';
 
@@ -19,7 +21,20 @@ class FailingJoiner implements AudioJoiner {
   Future<String?> join(String audioDir, String id) async => throw StateError('the disk is full');
 }
 
+/// Writes a part at Begin, as the phone does, and cannot join the parts at Amen (a full disk).
+class JoinFailsRecorder extends SilentRecorder {
+  @override
+  Future<void> start(String path) async {
+    await super.start(path);
+    File(path.replaceFirst(RegExp(r'\.m4a$'), '.part1.aac')).writeAsBytesSync([7, 7, 7]);
+  }
+
+  @override
+  Future<String> stop() async => throw StateError('could not put the joined file in place');
+}
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late Directory dir;
   late String audio;
   late SqliteBlessingStore store;
@@ -144,6 +159,65 @@ void main() {
     expect(files(), ['abc123.part1.aac', 'abc123.recording.json'], reason: 'the clean-up must not take them');
     final later = await recovery().run();
     expect(later.recovered, hasLength(1));
+  });
+
+  // AND-1: the parts could not be joined at Amen. The draft is saved without audio, as after Amen
+  // (home_screen.dart `_keep`), and the next launch must join them into it, never delete them.
+  Future<(RecordSession, Blessing)> amenWithoutJoin() async {
+    final session = RecordSession(recorder: JoinFailsRecorder(), audioDir: audio);
+    await session.checkPermissions();
+    final draft = session.draft = draftBlessing(began, place: const Place(40.77, -111.89));
+    await session.begin();
+    expect(await session.finish(), isNull, reason: 'the join failed');
+    draft
+      ..audio = ''
+      ..wordsStatus = WordsStatus.failed;
+    await store.create(draft);
+    await session.stored();
+    return (session, draft);
+  }
+
+  test('parts that could not be joined at Amen are joined into the saved draft at the next launch', () async {
+    final (_, draft) = await amenWithoutJoin();
+    expect(files(), contains('${draft.id}.part1.aac'), reason: 'the recording is still on disk after Amen');
+    final r = await recovery().run();
+    expect(r.recovered, isEmpty, reason: 'the draft is already in the store: not made twice');
+    expect(await store.count(), 1);
+    final b = (await store.get(draft.id))!;
+    expect(b.audio, '${draft.id}.m4a', reason: 'the recording is the draft\'s again');
+    expect(b.wordsStatus, WordsStatus.pending, reason: 'its words are written from it at this launch');
+    expect(File(p.join(audio, b.audio)).readAsBytesSync(), [7, 7, 7]);
+    expect(files(), ['${draft.id}.m4a']);
+  });
+
+  test('parts not joined at Amen, words typed meanwhile: the recording comes back, the typed words stand', () async {
+    final (_, draft) = await amenWithoutJoin();
+    draft.rawText = 'Typed by hand while the recording waited.';
+    await store.update(draft);
+    await recovery().run();
+    final b = (await store.get(draft.id))!;
+    expect(b.audio, '${draft.id}.m4a');
+    expect(b.rawText, 'Typed by hand while the recording waited.');
+    expect(b.wordsStatus, WordsStatus.failed, reason: 'not marked as words still to come over what was typed');
+  });
+
+  test('parts not joined at Amen, and still not joinable: kept with their note for the next launch', () async {
+    final (_, draft) = await amenWithoutJoin();
+    await recovery(joiner: FailingJoiner()).run();
+    expect(files(), ['${draft.id}.part1.aac', '${draft.id}.recording.json']);
+    expect((await store.get(draft.id))!.audio, '');
+    await recovery().run();
+    expect((await store.get(draft.id))!.audio, '${draft.id}.m4a');
+  });
+
+  test('parts not joined at Amen, then the draft deleted: nothing comes back, nothing is left', () async {
+    final (_, draft) = await amenWithoutJoin();
+    await store.delete(draft.id);
+    expect(files(), isEmpty, reason: 'deleting the draft takes its parts and note with it');
+    final r = await recovery().run();
+    expect(r.recovered, isEmpty, reason: 'a blessing the person deleted is never rebuilt');
+    expect(await store.count(), 0);
+    expect(files(), isEmpty);
   });
 
   test('audio that belongs to no blessing is removed; a blessing\'s own is kept', () async {

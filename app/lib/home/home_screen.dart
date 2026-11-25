@@ -494,11 +494,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// drawn so before the cover over the app is lifted; then the phone asks once.
   Future<void> _onActive(Duration away, bool background) async {
     if (!mounted) return;
+    final due = background && shouldLockOnReturn(away: away, recording: _session.live, playing: _player.playing);
+    // locked first, on what is known now, and only then the phone asked again whether it still has
+    // a passcode: an answer that is slow to come must never leave the last page showing meanwhile
+    // (a passcode removed while away unlocks it again, in recheck)
+    if (due && _lock.active && !_locked) _lock.lock();
     await _lock.recheck();
+    if (!mounted) return;
+    // a passcode set while away: the rule again, as things are now (playing may have started)
     if (background && _lock.active && !_locked && shouldLockOnReturn(away: away, recording: _session.live, playing: _player.playing)) {
-      debugPrint('lock: locked after ${away.inSeconds} s away');
       _lock.lock();
     }
+    if (due && _locked) debugPrint('lock: locked after ${away.inSeconds} s away');
     _cameBack();
     try {
       await WidgetsBinding.instance.endOfFrame.timeout(const Duration(milliseconds: 800));
@@ -998,8 +1005,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ..created = DateTime.now().toUtc()
       ..updated = draft.created;
     await _store.create(draft);
-    // in the store now: if the app closes before the words are written, the next launch writes them
-    await session.forget();
+    // in the store now: if the app closes before the words are written, the next launch writes them;
+    // parts that could not be joined (a full disk) stay for the next launch to join into it
+    await session.stored();
     // the words come later; Save for later need not wait for them
     unawaited(_writeWords(session, draft));
   }

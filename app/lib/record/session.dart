@@ -185,6 +185,16 @@ class RecordSession extends ChangeNotifier {
     if (id != null) await RecordingNote.remove(audioDir, id);
   }
 
+  /// After Amen, the blessing is in the store. Its note goes, unless the parts could not be joined
+  /// into one file (a full disk): then the note written at Begin stays as it is, so the next launch
+  /// joins them into this blessing (recovery.dart). Without it the clean-up there removed the parts,
+  /// since nothing claimed them, and the recording was lost. Nothing is written here, which a full
+  /// disk could refuse; deleting the blessing removes the note and parts with it (store.dart).
+  Future<void> stored() async {
+    if (audioPath != null) return forget();
+    _noted = null;
+  }
+
   /// Throw the recording away. Back to ready, with nothing kept: the audio and the note are deleted.
   void discard() {
     if (live) recorder.cancel();

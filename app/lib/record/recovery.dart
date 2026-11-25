@@ -18,7 +18,9 @@ import '../strings.dart';
 ///
 /// The note is removed when the blessing is in the store (after Amen) or when the recording is
 /// discarded. At the next launch, a note still there means the app was closed while recording:
-/// [Recovery] joins the parts and saves the blessing as a draft.
+/// [Recovery] joins the parts and saves the blessing as a draft. A note whose draft is in the store
+/// without a recording is one saved at Amen while its parts could not be joined (a full disk): they
+/// are joined into that draft instead (RecordSession.stored).
 class RecordingNote {
   const RecordingNote({
     required this.id,
@@ -229,7 +231,27 @@ class Recovery {
         await f.delete();
         continue;
       }
-      if (await store.get(note.id) != null) {
+      final stored = await store.get(note.id);
+      if (stored != null) {
+        if (stored.audio.isEmpty && stored.draft) {
+          // saved at Amen while its parts could not be joined: joined now, into it; its words are
+          // then written from it with the rest, unless some were typed meanwhile (they stand)
+          final String? audio;
+          try {
+            audio = await joiner.join(audioDir, note.id);
+          } catch (e) {
+            debugPrint('recovery: could not join ${note.id}: $e');
+            continue;
+          }
+          if (audio != null) {
+            stored
+              ..audio = audio
+              ..wordsStatus = stored.wordsStatus == WordsStatus.failed && stored.rawText.trim().isEmpty
+                  ? WordsStatus.pending
+                  : stored.wordsStatus;
+            await store.update(stored);
+          }
+        }
         // closed after Amen had saved it: the store has the blessing; its words come with the rest
         await RecordingNote.remove(audioDir, note.id);
         continue;
