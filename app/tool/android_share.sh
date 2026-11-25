@@ -20,7 +20,7 @@ AVD=Pixel_10_Pro
 [[ $# -gt 0 && "$1" != --* ]] && { AVD=$1; shift; }
 OUT="$PWD/build/android_share/$AVD"
 APK=build/app/outputs/flutter-apk/app-debug.apk
-WEBSITE="$(cd ../website && pwd)"
+WEBSITE="${WEBSITE_DIR:-$(cd ../website && pwd)}" # WEBSITE_DIR: a built copy elsewhere
 TMP="$(mktemp -d)"
 LINKS="$TMP/links"
 REQ="$OUT/requests.jsonl"

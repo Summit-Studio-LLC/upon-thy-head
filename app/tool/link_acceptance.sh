@@ -26,8 +26,8 @@ cd "$(dirname "$0")/.."
 UDID="${1:-512A6D6E-FE1E-43AF-AB3F-53C0DFE04208}"
 MODE="${2:-phone}"
 BUNDLE=dev.summitstudio.uponThyHead
-OUT_DIR="$(cd .. && pwd)/design/sim/link"
-WEBSITE="$(cd ../website && pwd)"
+OUT_DIR="${SHOTS_DIR:-$(cd .. && pwd)/design/sim/link}" # SHOTS_DIR: somewhere else, leaving the kept shots alone
+WEBSITE="${WEBSITE_DIR:-$(cd ../website && pwd)}" # WEBSITE_DIR: a built copy elsewhere
 LIMIT="${LIMIT:-900}" # seconds per phase
 TAP_DIR="${TMPDIR:-/tmp}/uth_tapper"
 DD="${TMPDIR:-/tmp}/uth_tapper_dd"
