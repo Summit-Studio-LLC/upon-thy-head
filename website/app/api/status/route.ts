@@ -1,6 +1,5 @@
-import { timingSafeEqual } from "node:crypto";
 import { status } from "../../../lib/links/service.ts";
-import { deps, respond } from "../b/http.ts";
+import { authorized, deps, respond } from "../b/http.ts";
 
 /**
  * For the owner: today's and yesterday's totals, allowance used, and counts (links made with and
@@ -9,9 +8,6 @@ import { deps, respond } from "../b/http.ts";
  * secret again, and CRON_SECRET's value was not kept, so the status check has one of its own.)
  */
 export async function GET(request: Request) {
-  const secret = process.env.STATUS_SECRET || process.env.CRON_SECRET || "";
-  const given = Buffer.from(request.headers.get("authorization") ?? "");
-  const wanted = Buffer.from(`Bearer ${secret}`);
-  if (!secret || given.length !== wanted.length || !timingSafeEqual(given, wanted)) return respond({ status: 401, json: { error: "no_token" } });
+  if (!authorized(request, process.env.STATUS_SECRET || process.env.CRON_SECRET)) return respond({ status: 401, json: { error: "no_token" } });
   return respond(await status(deps()));
 }

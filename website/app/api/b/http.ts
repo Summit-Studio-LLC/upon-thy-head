@@ -1,7 +1,7 @@
 // What the route handlers share: the service's dependencies, the headers every answer carries,
 // and how a request's sender is counted without being remembered.
 
-import { createHmac, randomBytes } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { resendAlert } from "../../../lib/links/alerts.ts";
 import { APPLE_APP_ATTEST_ROOT, PlayDecoder } from "../../../lib/links/proof.ts";
 import { type Answer, type Deps, type Proof, Limiter, LIMITS } from "../../../lib/links/service.ts";
@@ -85,6 +85,14 @@ export function networkOf(address: string): string {
   const gap = tail === undefined ? [] : new Array(Math.max(0, 8 - front.length - back.length)).fill("0");
   const groups = [...front, ...gap, ...back].map((g) => g.replace(/^0+(?=.)/, ""));
   return groups.length === 8 ? groups.slice(0, 4).join(":") + "::/64" : bare;
+}
+
+/** Vercel sends its cron secret as a Bearer header. Unset means nobody is authorized. */
+export function authorized(request: Request, secret: string | undefined): boolean {
+  if (!secret) return false;
+  const given = Buffer.from(request.headers.get("authorization") ?? "");
+  const wanted = Buffer.from(`Bearer ${secret}`);
+  return given.length === wanted.length && timingSafeEqual(given, wanted);
 }
 
 export function respond(answer: Answer): Response {

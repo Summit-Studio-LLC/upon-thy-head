@@ -87,3 +87,13 @@ test("a stop request with no usable token is refused before anything is counted"
   for (let i = 0; i < LIMITS.stop[0] + 20; i++) assert.equal((await stop(deps, { id, authorization: null, client: "x" })).status, 401);
   assert.equal(limiter.size("stop"), 0);
 });
+
+test("a newcomer refused by the shared ceiling stays a newcomer until admitted", () => {
+  const limiter = new Limiter();
+  const own = [10, 600_000] as const, shared = [1, 60_000] as const;
+  assert.equal(limiter.takeWithCeiling("create", "known", own, shared, 0), 0);
+  assert.equal(limiter.takeWithCeiling("create", "new", own, shared, 1), 60);
+  assert.equal(limiter.takeWithCeiling("create", "new", own, shared, 2), 60);
+  assert.equal(limiter.takeWithCeiling("create", "known", own, shared, 2), 0);
+  assert.equal(limiter.takeWithCeiling("create", "new", own, shared, 60_000), 0);
+});

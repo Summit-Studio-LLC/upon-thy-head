@@ -108,8 +108,11 @@ export class Limiter {
    * it is a newcomer, the first time and again each time it is dropped from a full table.
    */
   takeWithCeiling(what: string, client: string, own: readonly [number, number], shared: readonly [number, number], now: number): number {
-    const newcomer = !this.knows(what, client, now);
-    return this.take(what, client, own, now) || (newcomer ? this.take(`${what}-all`, EVERYONE, shared, now) : 0);
+    if (!this.knows(what, client, now)) {
+      const wait = this.take(`${what}-all`, EVERYONE, shared, now);
+      if (wait) return wait;
+    }
+    return this.take(what, client, own, now);
   }
 
   /** How many senders are being counted for `what` (for tests). */
