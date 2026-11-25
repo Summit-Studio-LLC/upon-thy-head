@@ -1,7 +1,7 @@
 // The rate limiter: bounded memory, fixed work per request, nobody locked out by a flood.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { networkOf } from "../app/api/b/http.ts";
+import { clientOf, networkOf } from "../app/api/b/http.ts";
 import { Limiter } from "../lib/links/service.ts";
 
 test("a table never grows past its bound, and a full table refuses nobody", () => {
@@ -41,6 +41,16 @@ test("a sender over their limit waits, and is let in again when the window ends"
   assert.equal(limiter.take("stop", "a", rule, 60_000), 0);
 });
 
+test("expired address hashes are dropped even if the sender never comes back", () => {
+  const limiter = new Limiter();
+  const rule = [1, 60_000] as const;
+  limiter.take("read", "old", rule, 0);
+  limiter.take("read", "current", rule, 1);
+  limiter.forgetExpired(60_000);
+  assert.equal(limiter.size("read"), 1);
+  assert.equal(limiter.take("read", "current", rule, 60_000), 1);
+});
+
 test("IPv6 senders are counted by their /64, IPv4 singly", () => {
   assert.equal(networkOf("203.0.113.7"), "203.0.113.7");
   assert.equal(networkOf("2001:db8:12:3400:1:2:3:4"), "2001:db8:12:3400::/64");
@@ -49,8 +59,29 @@ test("IPv6 senders are counted by their /64, IPv4 singly", () => {
   assert.equal(networkOf("2001:db8::abcd:1"), networkOf("2001:db8::ffff:2"));
   assert.notEqual(networkOf("2001:db8:0:1::1"), networkOf("2001:db8:0:2::1"));
   assert.equal(networkOf("::1"), "0:0:0:0::/64");
-  assert.equal(networkOf("::ffff:203.0.113.7"), "::ffff:203.0.113.7");
+  assert.equal(networkOf("::ffff:203.0.113.7"), "203.0.113.7");
+  assert.equal(networkOf("0:0:0:0:0:ffff:cb00:7107"), "203.0.113.7");
+  assert.equal(networkOf("203.0.113.7, 192.0.2.1"), "");
   assert.equal(networkOf(""), "");
+});
+
+test("only the Vercel edge header can choose a per-network bucket", () => {
+  const previous = process.env.VERCEL;
+  const from = (headers: HeadersInit) => clientOf(new Request("http://localhost/api/b", { headers }));
+  try {
+    delete process.env.VERCEL;
+    const shared = from({});
+    assert.equal(from({ "x-vercel-forwarded-for": "203.0.113.7", "x-forwarded-for": "192.0.2.1" }), shared);
+    process.env.VERCEL = "1";
+    const edge = from({ "x-vercel-forwarded-for": "203.0.113.7" });
+    assert.notEqual(edge, shared);
+    assert.equal(from({ "x-vercel-forwarded-for": "203.0.113.7", "x-forwarded-for": "192.0.2.1" }), edge);
+    assert.equal(from({ "x-forwarded-for": "192.0.2.1" }), shared);
+    assert.equal(from({ "x-vercel-forwarded-for": "203.0.113.7, 192.0.2.1" }), shared);
+  } finally {
+    if (previous === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = previous;
+  }
 });
 
 test("the ceilings for everyone hold however many senders there are", async () => {

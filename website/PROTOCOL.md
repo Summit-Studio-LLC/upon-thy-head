@@ -102,38 +102,47 @@ Opening, in this order (the error names are the ones in `protocol-vectors.json`)
 Base: `https://uponthyhead.app`. Every answer carries `Cache-Control: no-store`,
 `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Robots-Tag: noindex`,
 `Cross-Origin-Resource-Policy: same-origin`, no cookies and no CORS headers. An error's body is
-JSON, `{"error":"<code>"}`. Send no cookies, no account, and no information about the device.
+JSON, `{"error":"<code>"}`. There is no account or cookie. Create proof carries the fields below.
 
 ### Create: `POST /api/b`
 
-Request: header `Content-Type: application/octet-stream`; body: the locked copy (§3), raw bytes.
-Optionally header `Blessing-Pass: <pass>`, proof that the request comes from the app (see "Proof of
-the app" below).
+Send `Content-Type: application/json` with the padded standard base64 locked copy (§3) and
+proof for this exact request. Get a fresh create challenge for each attempt.
+
+    {"locked":"<standard padded base64>","proof":{"platform":"…","challenge":"…"}}
+
+The proof fields for each platform are below. During rollout, `application/octet-stream` still
+accepts the raw locked copy and an optional `Blessing-Pass` header from older apps.
 
 `201 Created`, `Content-Type: application/json`:
 
     {"id":"CRAXHiUsMzpBSE9WXWRrcg","expires":"2026-12-16T18:03:22Z","stop":"<43 characters>"}
 
-- `id`: 22 characters (§1).
-- `expires`: when the link stops, UTC, to the second, always ending in `Z`: 30 days (2,592,000
-  seconds) after the server received it. Show this date to the sender and on "Your links".
-- `stop`: the stop token: 32 random bytes as 43 base64url characters. It is returned **only here**.
-  The phone keeps it (in the Keychain / Keystore, with the id and the expiry); the server keeps
-  only its SHA-256.
+- `id` is 22 characters (§1).
+- `expires` is 30 days (2,592,000 seconds) after the server received the request, UTC to the
+  second, ending in `Z`. Show this date to the sender and on "Your links".
+- `stop` is 32 random bytes as 43 base64url characters, returned only here. The phone keeps it
+  with the id and expiry in the Keychain or Keystore. The server keeps its SHA-256.
+- A successful iOS attestation also returns `key` and `keyExpires` for later assertions.
 
 | status | error | when | what the app does |
 |---|---|---|---|
-| 415 | `type` | `Content-Type` is not `application/octet-stream` | a bug in the app |
-| 413 | `too_big` | over 524,288 bytes | offer the blessing file instead |
-| 400 | `too_small` | under 31 bytes | a bug in the app |
-| 400 | `version` | byte 0 is not `0x01` | a bug, or the site is older than the app: offer the file |
-| 429 | `slow_down` | too many from this network; `Retry-After: <seconds>` | say to try again shortly; offer the file |
-| 503 | `full` | the day's budget for everyone is spent; `Retry-After` runs to midnight UTC | offer the file |
-| 503 | `unavailable` | storage is not reachable | offer the file |
-| 401 | `pass` | the pass is not one the server signed, or it has expired | prove again once and ask again (with no pass if none could be had) |
-| 403 | `proof` | no pass, while the service requires proof (`LINKS_REQUIRE_PROOF=1`) | "could not make a link"; offer the file |
+| 415 | `type` | content type is neither JSON nor octet stream | a bug in the app |
+| 413 | `too_big` | over 524,288 locked bytes or more than 32 KiB of JSON and proof overhead | offer the blessing file |
+| 400 | `format` | invalid JSON, base64, or proof shape | a bug in the app |
+| 400 | `too_small` | under 31 locked bytes | a bug in the app |
+| 400 | `version` | byte 0 is not `0x01` | offer the file |
+| 400 | `proof` | proof did not verify, including an invalid, wrong-kind, or expired challenge | offer the file |
+| 401 | `key` | invalid, expired, or mismatched iOS key pass | get a fresh challenge and attest a new key once |
+| 401 | `pass` | invalid or expired legacy pass during rollout | legacy app can prove again once |
+| 403 | `proof` | JSON has no proof, or an octet-stream create arrives with `LINKS_REQUIRE_PROOF=1` | offer the file |
+| 409 | `replay` | this challenge was already used | get a fresh challenge before trying again |
+| 429 | `slow_down` | request limit reached, with `Retry-After` in seconds | offer the file or try again shortly |
+| 503 | `full` | daily budget spent, with `Retry-After` until midnight UTC | offer the file |
+| 503 | `unavailable` | storage, the proof secret, or a required provider is unavailable | offer the file |
+| 503 | `not_set_up` | Android proof arrived before Play Integrity was configured | offer the file |
 
-No connection at all is the drawn "No internet, so a link cannot be made now" with "Send as a file".
+With no connection, show "No internet, so a link cannot be made now" with "Send as a file".
 
 ### Read: `GET /api/b/<id>`
 
@@ -165,66 +174,91 @@ Request: header `Authorization: Bearer <stop token>`.
 | 429 | `slow_down` | `Retry-After` |
 | 503 | `unavailable` | try again later; the link is still live |
 
-### Proof of the app (added 2026-11-18)
+### Proof of the app
 
-Making a link can carry proof that the request comes from this app: Apple's App Attest on iPhone and
-iPad, Google's Play Integrity (standard request) on Android. The server keeps nothing about a device
-for it. It hands out a stateless challenge, checks the proof once, and answers with a **pass**: a
-token it signs, good for seven days, kept nowhere by the server. The phone keeps the pass (Keychain
-on iOS, the app's private preferences on Android) and sends it with each link. When it expires, or
-the server refuses it, the phone proves itself again with a fresh key. Opening and stopping a link
-never need a pass. Until `LINKS_REQUIRE_PROOF=1` is set, a link without a pass is still made.
+Opening and stopping links need no app proof. During rollout, the service accepts fresh proof
+and continues accepting old creates. Set `LINKS_REQUIRE_PROOF=1` after both versions that send
+fresh proof are available in the stores. The switch applies to creates, including octet-stream
+requests with a valid legacy pass.
 
-**`POST /api/proof/challenge`** (no body) → `200`:
+**`POST /api/proof/challenge?for=create`** (no body) returns `200`.
 
-    {"challenge":"c1.<expiry>.<random>.<mac>","expires":"2026-11-18T18:08:22Z","android":{"project":"123456789012"}}
+    {"challenge":"c1.<expiry>.<random>.<mac>","expires":"2026-11-25T18:08:22Z","create":true,"android":{"project":"123456789012"}}
 
-- The challenge is good for five minutes. It is signed with the server's secret
-  (`LINKS_PASS_SECRET`); nothing is stored.
-- `android` is there only when Play Integrity is set up: the Cloud project number the app asks
-  Google with. Without it the Android app sends no proof.
-- `503 unavailable` when no secret is set: the app carries on with no pass.
+The challenge is valid for five minutes and signed with `LINKS_PASS_SECRET` (at least 32
+characters). Its signature is separate from the legacy challenge signature, so neither kind
+can be used in the other flow. `android` appears when Play Integrity is configured and carries
+its Cloud project number as a string. The endpoint returns `503 unavailable` without a signing
+secret or configured storage.
 
-**`POST /api/proof`**, `Content-Type: application/json`, at most 32 KiB:
+Build this UTF-8 string with literal line feeds and no trailing line feed.
 
-    {"platform":"ios","challenge":"…","keyId":"<base64, as DCAppAttestService gave it>","attestation":"<base64>"}
-    {"platform":"android","challenge":"…","token":"<the Play Integrity token>"}
+    POST /api/b
+    <challenge>
+    <base64url without padding of SHA-256(locked bytes)>
 
-→ `200` `{"pass":"p1.<pass id>.<expiry>.<mac>","expires":"2026-11-25T18:03:22Z"}`.
+The locked bytes are decoded from the `locked` field before hashing. For iOS, `clientDataHash`
+is SHA-256 of this string. For Android, `requestHash` is the same digest encoded as base64url
+without padding.
 
-- iOS: `clientDataHash` is SHA-256 of the challenge's UTF-8 bytes. The server checks the certificate
-  chain to Apple's App Attest root, the nonce (SHA-256 of authenticator data ‖ clientDataHash) in
-  the leaf certificate, that the key id is SHA-256 of the leaf's public key and equals the
-  credential id, the app id hash for `7R77MUH4FF.dev.summitstudio.uponThyHead`, a zero counter, and
-  the production environment (development only with `APP_ATTEST_ALLOW_DEVELOPMENT=1`). The key is
-  used for this one proof and never again.
-- Android: `requestHash` is SHA-256 of the challenge, base64url without padding. Google decodes the
-  token (`decodeIntegrityToken`, with the service account); the server requires the package
-  `dev.summitstudio.uponthyhead`, the same requestHash, a timestamp within the challenge's life,
-  `PLAY_RECOGNIZED`, and `MEETS_DEVICE_INTEGRITY`.
-- The pass id is derived from what was proven (the one-time key, or the challenge a token was bound
-  to), so the same proof sent twice gives the same pass id, not a second allowance.
+**iOS, first use or after a key pass is refused or expires**
 
-| status | error | when |
-|---|---|---|
-| 400 | `proof` | the proof did not verify (counted, by platform and reason) |
-| 400 | `format` | the body is not one of the two shapes |
-| 415 | `type` | not `application/json` |
-| 413 | `too_big` | over 32 KiB |
-| 429 | `slow_down` | `Retry-After` |
-| 503 | `not_set_up` | an Android proof while Play Integrity is not set up |
-| 503 | `unavailable` | no secret set, storage not reachable, or Google not reachable |
+    {"platform":"ios","challenge":"…","keyId":"<base64 from App Attest>","attestation":"<base64>"}
 
-A valid pass is limited like a network: 10 links in 10 minutes and 40 a day per pass id, on top of
-the network's own limits. Challenges: 20 per network in 10 minutes; proofs: 10; both under a shared
-ceiling of 300 a minute.
+The server verifies the App Attest certificate chain to Apple's root, the leaf nonce, the key
+id and credential id against SHA-256 of the leaf P-256 public key, the app id hash for
+`7R77MUH4FF.dev.summitstudio.uponThyHead`, a zero counter, and the production AAGUID.
+`APP_ATTEST_ALLOW_DEVELOPMENT=1` also accepts the development and sandbox AAGUIDs outside Vercel production.
+On `201` the server returns a signed `key` containing the verified key id and public key, and
+`keyExpires` in UTC to the second. The app keeps the key id and the opaque key pass on the device.
+A 30-day pass avoids repeated attestation calls to Apple during ordinary use and bounds how
+long an attestation can authorize assertions.
 
-**`GET /api/status`**, with `Authorization: Bearer <CRON_SECRET>`, for the owner: today's and
-yesterday's links and bytes, the allowance and the share of it used, and the day's counts:
-`links:proven`, `links:unproven`, `links:refused_no_proof`, `pass:refused`, `proof:ios:ok`,
-`proof:ios:failed`, `proof:ios:failed:<reason>` (`challenge`, `format`, `chain`, `nonce`, `key`,
-`app`, `counter`, `environment`), the same for `android` (`request`, `app`, `device`, `decode`),
-`proof:android:not_set_up`, and `warned:<links|bytes>:<50|90>`. Counts say how many, never who.
+**iOS, with a current key pass**
+
+    {"platform":"ios","challenge":"…","keyId":"…","key":"<key pass>","assertion":"<base64>"}
+
+The server opens the signed key pass, checks its expiry and key id, and reads Apple's CBOR
+assertion (`signature` and `authenticatorData`). It checks `rpIdHash` and computes the nonce as
+SHA-256(`authenticatorData` ‖ `clientDataHash`). It verifies the DER P-256 signature with ES256
+over that nonce and also accepts a signature using the nonce directly as the ECDSA digest. Both
+checks require the same attested key and bind the same request. The single-use challenge prevents
+replay. The server stores no per-device assertion counter, key id, or public key.
+
+**Android**
+
+    {"platform":"android","challenge":"…","token":"<Play Integrity standard request token>"}
+
+The server asks Google to `decodeIntegrityToken`. It requires the package
+`dev.summitstudio.uponthyhead`, a matching `requestHash`, a timestamp within the challenge's
+lifetime, `PLAY_RECOGNIZED`, and `MEETS_DEVICE_INTEGRITY`.
+Set `PLAY_INTEGRITY_PROJECT_NUMBER` and `PLAY_INTEGRITY_SERVICE_ACCOUNT` (the service account
+JSON or its base64 encoding) to enable this flow.
+
+A challenge is claimed atomically after verification and before the locked copy is stored.
+A submission with a bad proof does not consume the challenge. After the claim, retrying a
+create needs a new challenge even if storage or the daily budget prevented the copy from being
+written. The claim stores only the hash of the challenge with its expiry.
+
+**Legacy pass (for old store builds during rollout)**
+
+`POST /api/proof/challenge` without `?for=create` returns the legacy challenge and expiry,
+with `android` when configured. `POST /api/proof` accepts up to 32 KiB of JSON in the iOS
+attestation or Android token shape above. Both bind to the legacy challenge string alone.
+It returns `200 {"pass":"p1.<id>.<expiry>.<mac>","expires":"<UTC expiry>"}`. The pass is good
+for seven days and the app sends it in `Blessing-Pass` on an octet-stream create. Repeating a
+legacy proof gives the same pass id. A valid legacy pass is limited to 10 creates in 10 minutes
+and 40 in a day on top of the network's limits. With `LINKS_REQUIRE_PROOF=1`, `/api/proof`
+returns `403 proof` before verification.
+
+**`GET /api/status`** gives the owner today's and yesterday's link and byte totals, allowances,
+and aggregate counters. `CRON_SECRET` must be set. Use `Authorization: Bearer <CRON_SECRET>`
+unless `STATUS_SECRET` is set, in which case use that as the bearer here. `GET /api/sweep`
+always requires `CRON_SECRET` as the bearer. Counters include `links:proven`,
+`links:request_proven`, `links:unproven`, `links:refused_no_proof`, `pass:refused`,
+`proof:<ios|android>:ok`, `proof:<ios|android>:failed`, `proof:<ios|android>:failed:<reason>`,
+`proof:android:not_set_up`, and `warned:<links|bytes>:<50|90>`. Invalid and expired challenges
+are counted under `challenge`. The counters carry no identity.
 
 **Warnings:** when the day's links or bytes pass 50% and again 90% of the allowance, the owner gets
 one email per threshold per day through Resend (`RESEND_API_KEY`, `ALERT_TO`, `ALERT_FROM`), with
@@ -239,11 +273,17 @@ at the moment of expiry, and by a clean-up that runs once a day.
 
 Per UTC day it also keeps two totals for everyone together (how many links, how many bytes), to
 enforce the day's budget, and the named counts listed under `GET /api/status`. They carry no
-identity and are dropped after three days. Nothing is kept for a proof or a pass.
+identity and are dropped after three days. A successful claim keeps a SHA-256 challenge hash
+and its expiry, unassociated with a link or device. The marker lasts one minute past the
+challenge's deadline to allow for differences between server and storage clocks. Redis expires
+it at that time. Other stores remove expired claim markers during the daily sweep.
+The service keeps no raw proof,
+key pass, or legacy pass.
 
 To count requests per network, the address a request came from is mixed with a secret made new each
-time the server starts, and only that mix is held, in memory, for the length of a rate-limit window
-(at most a day). It is never written to storage or to a log by this code. Vercel, as the host,
+time the server starts. Only that mix is held in memory. The rate-limit window lasts at most a day.
+Expired entries are dropped in a once-a-minute cleanup. The hash is never written to storage or
+to a log by this code. Vercel, as the host,
 keeps its own request logs (address, path, time) for a period set by the plan; those contain a
 link's id but never its key.
 
@@ -257,6 +297,8 @@ link's id but never its key.
   any size fits. A record over the cap is sent as a file instead.
 - **30 days**, then erased.
 - **One network:** 10 links in 10 minutes and 40 in a day; 120 reads a minute; 30 stops a minute.
+- Networks with no active counter for an operation share a per-instance ceiling of 120 creates
+  and 3,000 reads a minute. A refused newcomer can try again after the window.
 - **One client, per UTC day:** 3 MiB of copies made (about six of the largest rings).
 - **Everyone together, per UTC day:** 1,000 links and 12 MiB (6 MiB until 2026-11-18). Thirty such days fit inside the free
   size of the store, so the worst case costs nothing and fills nothing.
@@ -270,26 +312,23 @@ link's id but never its key.
   same-origin`, with no CORS. A browser will not run it, show it, or let another site embed or
   fetch it. It can only be downloaded as opaque bytes by something that already knows the id.
 - The first byte must be `0x01`. This is no proof of anything; it only refuses the laziest misuse.
-- The per-network counter lives in memory on each server instance, so on Vercel, where there can be
-  several instances, it is a floor and not a wall. **Before launch, add a rate-limit rule in
-  Vercel Firewall for `POST /api/b`** (it counts across all instances, at the edge). The daily
-  budget is in the store and does hold across instances.
+- The per-network counter lives in each server instance's memory. Before enabling storage,
+  stage a Vercel Firewall rule at 300 requests per minute per IP, returning `429`, for
+  `POST /api/b` or `GET` on paths starting `/api/b/`. The edge rule and the store's daily
+  budget apply across instances.
 
-### Proof that a request comes from the real app (built 2026-11-18: see "Proof of the app" in §4)
+### Proof request limits
 
-What was written before it was built, kept for the reasoning. As built, the server keeps no
-per-device key: it checks one proof and hands back a signed pass instead.
-
-
-Apple's App Attest and Google's Play Integrity let the app attach, to each create request, a
-statement signed by Apple or Google that it comes from an unmodified copy of this app on a real
-device. The server would check it and refuse everything else. That closes the endpoint to scripts
-and to anyone without the app, which the limits above only slow down, and it lets the limits be
-counted per app installation instead of per network (fairer on shared Wi-Fi). It adds a call to
-Apple or Google when a link is made, a per-device key the server must remember (a small new thing
-kept), and it identifies an installation to this server, though not a person. It does nothing for
-reading, which must stay open to any browser. It is worth adding when the app is in the stores;
-the create request would gain one header and nothing else in this contract would change.
+- Per network, both kinds of challenges share a limit of 20 in 10 minutes. The legacy proof
+  endpoint allows 10 in 10 minutes. Create attempts count against the network's request limits
+  before the body is read, and valid locked copies also count toward the per-network byte limit.
+- Challenge requests and legacy proof requests share a 300-newcomer-per-minute ceiling per
+  instance. After a challenge's MAC and expiry are checked, legacy and create verification share
+  a separate 300-per-minute work ceiling. Each network gets up to 40 Google decode attempts per
+  instance in a 24-hour window across both proof paths.
+- On Vercel the limiter uses the edge-supplied `x-vercel-forwarded-for` address, grouped by IPv6
+  /64 where applicable. Local requests share one allowance. Vercel Firewall and the shared
+  storage budget are the controls across instances.
 
 ## 6. Opening the link in the app
 

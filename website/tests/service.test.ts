@@ -5,7 +5,8 @@ import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { type Answer, type Deps, LIMITS, Limiter, create, read, stop, sweep } from "../lib/links/service.ts";
+import { type Answer, type Deps, LIMITS, Limiter, challenge, create, prove, read, stop, sweep } from "../lib/links/service.ts";
+import { APPLE_APP_ATTEST_ROOT, PROOF, requestHashOf } from "../lib/links/proof.ts";
 import { neon } from "@neondatabase/serverless";
 import { FileStore, MemoryStore, PostgresStore, type Store, UpstashStore } from "../lib/links/store.ts";
 
@@ -90,7 +91,7 @@ test("the scheduled clean-up erases expired copies nobody asked for, and only th
 
 test("refusals on create: wrong type, too big, too small, wrong version", async () => {
   const { make } = world();
-  assert.deepEqual([(await make(locked(), "a", "application/json")).status, error(await make(locked(), "a", null))], [415, "type"]);
+  assert.deepEqual([(await make(locked(), "a", "text/plain")).status, error(await make(locked(), "a", null))], [415, "type"]);
   assert.equal((await make(locked(LIMITS.maxBytes))).status, 201, "exactly the cap is kept");
   const big = await make(locked(LIMITS.maxBytes + 1));
   assert.deepEqual([big.status, error(big)], [413, "too_big"]);
@@ -116,6 +117,16 @@ test("rate limits: ten links in ten minutes for one client, others unaffected, t
   assert.equal((await make(locked(), "someone-else")).status, 201);
   clock.now += LIMITS.create[1];
   assert.equal((await make()).status, 201);
+});
+
+test("a rate-limited create does not read and parse a body", async () => {
+  const { deps, make } = world();
+  for (let i = 0; i < LIMITS.create[0]; i++) assert.equal((await make()).status, 201);
+  const result = await create(deps, {
+    client: "a", contentType: "application/json",
+    body: async () => { throw new Error("must not read a throttled body"); },
+  });
+  assert.deepEqual([result.status, error(result)], [429, "slow_down"]);
 });
 
 test("rate limits: forty links a day for one client", async () => {
@@ -158,7 +169,126 @@ test("with no storage set up, every call says unavailable rather than pretend", 
   assert.equal((await sweep(deps)).status, 503);
 });
 
+test("create challenges are unavailable without both the secret and storage", async () => {
+  const { deps } = world();
+  const issue = () => challenge(deps, { client: "a", forCreate: true });
+  const withoutSecret = await issue();
+  assert.deepEqual([withoutSecret.status, error(withoutSecret)], [503, "unavailable"]);
+  deps.proof = { secret: Buffer.alloc(32), appleRoot: APPLE_APP_ATTEST_ROOT, require: false, allowDevelopment: false, play: null };
+  deps.store = null;
+  const withoutStore = await issue();
+  assert.deepEqual([withoutStore.status, error(withoutStore)], [503, "unavailable"]);
+});
+
+test("challenge traffic and bad MACs leave verification capacity, and proofs share a work ceiling", async () => {
+  const { deps, make } = world();
+  deps.proof = { secret: Buffer.alloc(32), appleRoot: APPLE_APP_ATTEST_ROOT, require: false, allowDevelopment: false, play: null };
+  const issue = (client: string, forCreate = true) => challenge(deps, { client, forCreate });
+  const legacy = (await issue("known", false)).json as { challenge: string };
+  const verify = (client: string, challenge: string) => prove(deps, {
+    client, contentType: "application/json", body: Buffer.from(JSON.stringify({ challenge, platform: "android", token: "opaque" })),
+  });
+  for (let i = 1; i < LIMITS.proofAll[0]; i++) assert.equal((await issue(`network${i}`, i % 2 === 0)).status, 200);
+  assert.equal((await issue("new")).status, 429);
+  assert.equal((await verify("new", legacy.challenge)).status, 429);
+  assert.equal((await verify("known", legacy.challenge)).status, 503, "the first proof from a network that got a challenge still reaches verification");
+  const modern = (await issue("known")).json as { challenge: string };
+  const submit = (challenge: string) => make(Buffer.from(JSON.stringify({
+    locked: Buffer.from(locked()).toString("base64"), proof: { challenge, platform: "android", token: "opaque" },
+  })), "known", "application/json");
+  deps.limiter.take("proof-work", "*", LIMITS.proofAll, deps.now(), LIMITS.proofAll[0] - 1);
+  assert.equal((await submit("wrong")).status, 400, "a bad challenge MAC never charges the work ceiling");
+  assert.equal((await submit(modern.challenge)).status, 429);
+  assert.equal((await verify("known", legacy.challenge)).status, 429);
+});
+
+test("JSON create requires proof, and rejects an invalid proof shape as format", async () => {
+  const { make } = world();
+  const payload = { locked: Buffer.from(locked()).toString("base64") };
+  const json = (p: object) => make(Buffer.from(JSON.stringify(p)), "a", "application/json");
+  assert.deepEqual((await json(payload)).json, { error: "proof" });
+  assert.deepEqual((await json({ ...payload, proof: true })).json, { error: "format" });
+});
+
+test("JSON create caps decoded bytes and proof overhead separately", async () => {
+  const { make } = world();
+  const share = (length: number, extra = "") => make(Buffer.from(JSON.stringify({
+    locked: Buffer.from(locked(length)).toString("base64"), extra,
+  })), "a", "application/json");
+  assert.equal((await share(LIMITS.maxBytes)).status, 403, "a full-size copy reaches the proof check");
+  assert.equal((await share(LIMITS.maxBytes + 1)).status, 413, "the same base64 length can hold a byte over the cap");
+  assert.equal((await share(LIMITS.minBytes, "x".repeat(PROOF.maxBody))).status, 413);
+});
+
+test("Android create checks the token timestamp against its own challenge and only decodes an accepted token once", async () => {
+  const { clock, deps, make } = world();
+  let decoded = 0;
+  let verdict: unknown;
+  deps.proof = {
+    secret: Buffer.alloc(32), appleRoot: APPLE_APP_ATTEST_ROOT, require: true, allowDevelopment: false,
+    play: { project: "123456789012", decode: async () => { decoded++; return verdict; } },
+  };
+  const issued = (await challenge(deps, { client: "a", forCreate: true })).json as { challenge: string; expires: string };
+  const raw = Buffer.from(locked());
+  const binding = `POST /api/b\n${issued.challenge}\n${createHash("sha256").update(raw).digest("base64url")}`;
+  const envelope = Buffer.from(JSON.stringify({
+    locked: raw.toString("base64"), proof: { platform: "android", challenge: issued.challenge, token: "opaque" },
+  }));
+  const createWithToken = () => make(envelope, "a", "application/json");
+  const requestDetails = { requestPackageName: PROOF.androidPackage, requestHash: requestHashOf(binding), timestampMillis: Date.parse(issued.expires) - PROOF.challengeLifeMs - 1 };
+  verdict = {
+    requestDetails,
+    appIntegrity: { appRecognitionVerdict: "PLAY_RECOGNIZED", packageName: PROOF.androidPackage },
+    deviceIntegrity: { deviceRecognitionVerdict: ["MEETS_DEVICE_INTEGRITY"] },
+  };
+  const stale = await createWithToken();
+  assert.deepEqual([stale.status, error(stale)], [400, "proof"]);
+  requestDetails.timestampMillis = clock.now;
+  assert.equal((await createWithToken()).status, 201);
+  const replay = await createWithToken();
+  assert.deepEqual([replay.status, error(replay)], [409, "replay"]);
+  assert.equal(decoded, 2);
+  const hash = createHash("sha256").update(issued.challenge).digest("base64url");
+  clock.now = Date.parse(issued.expires);
+  await sweep(deps);
+  assert.equal(await deps.store!.hasClaimedChallenge(hash), true, "a faster store clock cannot reopen the challenge");
+  clock.now += PROOF.replayGraceMs;
+  await sweep(deps);
+  assert.equal(await deps.store!.hasClaimedChallenge(hash), false);
+});
+
+test("legacy and fresh Android proofs share the network's daily provider budget", async () => {
+  const { deps, make } = world();
+  let decoded = 0;
+  deps.proof = {
+    secret: Buffer.alloc(32), appleRoot: APPLE_APP_ATTEST_ROOT, require: false, allowDevelopment: false,
+    play: { project: "123456789012", decode: async () => { decoded++; return null; } },
+  };
+  deps.limiter.take("play-decode-day", "a", LIMITS.playDay, deps.now(), LIMITS.playDay[0] - 1);
+  const legacy = (await challenge(deps, { client: "a" })).json as { challenge: string };
+  const proof = { platform: "android", challenge: legacy.challenge, token: "opaque" };
+  assert.equal((await prove(deps, { client: "a", contentType: "application/json", body: Buffer.from(JSON.stringify(proof)) })).status, 400);
+  const fresh = (await challenge(deps, { client: "a", forCreate: true })).json as { challenge: string };
+  const envelope = Buffer.from(JSON.stringify({ locked: Buffer.from(locked()).toString("base64"), proof: { ...proof, challenge: fresh.challenge } }));
+  assert.equal((await make(envelope, "a", "application/json")).status, 429);
+  assert.equal(decoded, 1);
+});
+
 // ---------- the stores ----------
+
+test("overlapping FileStore tallies keep every increment", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "uth-tallies-"));
+  try {
+    const stores = [new FileStore(dir), new FileStore(dir)];
+    const day = "2026-11-16";
+    await Promise.all(Array.from({ length: 8 }, (_, i) => stores[i % 2].count(day, "links:request_proven")));
+    await Promise.all(Array.from({ length: 8 }, (_, i) => stores[i % 2].spend(day, 1, 400)));
+    assert.deepEqual(await stores[0].counts(day), { "links:request_proven": 8 });
+    assert.deepEqual(await stores[0].spend(day, 0, 0), { links: 8, bytes: 3200 });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 /** A stand-in for Upstash's REST interface that understands the commands UpstashStore sends. */
 function fakeUpstash(clock: { now: number }) {
@@ -230,6 +360,8 @@ if (process.env.TEST_DATABASE_URL) {
     const drop = async () => {
       await sql.query("DROP TABLE IF EXISTS linktest_copies", []);
       await sql.query("DROP TABLE IF EXISTS linktest_days", []);
+      await sql.query("DROP TABLE IF EXISTS linktest_counts", []);
+      await sql.query("DROP TABLE IF EXISTS linktest_challenges", []);
     };
     await drop();
     const store = new PostgresStore(async (text, values) => {
@@ -241,6 +373,20 @@ if (process.env.TEST_DATABASE_URL) {
 }
 
 for (const [name, open] of Object.entries(stores)) {
+  test(`${name} store: one request can claim a challenge before its expiry`, async () => {
+    const clock = { now: START };
+    const { store, done } = await open(clock);
+    try {
+      const hash = "A".repeat(43), expires = START + 1000;
+      const claims = await Promise.all([store.claimChallenge(hash, expires), store.claimChallenge(hash, expires)]);
+      assert.deepEqual(claims.sort(), [false, true]);
+      clock.now = expires;
+      await store.sweep(clock.now);
+      assert.equal(await store.claimChallenge(hash, expires + 1000), true);
+    } finally {
+      await done();
+    }
+  });
   test(`${name} store: the whole life of a link`, async () => {
     const clock = { now: START };
     const { store, done, raw } = await open(clock);

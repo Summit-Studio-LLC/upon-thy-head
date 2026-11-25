@@ -2,11 +2,7 @@
 // test root of our own, Play Integrity's verdict checks, the require-proof switch, the per-pass
 // limit, the day's counts, and the warnings.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { createHash, createPublicKey, generateKeyPairSync, createVerify } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import os from "node:os";
-import path from "node:path";
+import { createHash, generateKeyPairSync, createVerify } from "node:crypto";
 import { after, before, test } from "node:test";
 import { resendAlert } from "../lib/links/alerts.ts";
 import {
@@ -14,15 +10,20 @@ import {
   PROOF,
   PlayDecoder,
   challengeIsGood,
+  cbor,
   makeChallenge,
+  makeKeyPass,
   makePass,
+  openKeyPass,
   passId,
   requestHashOf,
+  verifyAppAssertion,
   verifyAppAttest,
   verifyIntegrityVerdict,
 } from "../lib/links/proof.ts";
 import { type Answer, type Deps, type Proof, LIMITS, Limiter, challenge, create, prove, status } from "../lib/links/service.ts";
 import { MemoryStore } from "../lib/links/store.ts";
+import { appAttestFixture } from "./app-attest-fixture.ts";
 
 const SECRET = new Uint8Array(Buffer.from("a test secret that is long enough to sign"));
 const sha = (...p: (Uint8Array | string)[]) => {
@@ -35,63 +36,15 @@ const soon = () => Date.now() + 60000;
 const error = (a: Answer) => (a.json as { error?: string } | undefined)?.error;
 const locked = (n = 400) => Uint8Array.from({ length: n }, (_, i) => (i === 0 ? 1 : (i * 31) & 255));
 
-// --- a tiny CBOR writer, for the test attestation -------------------------------------------
-function cborOf(v: unknown): Buffer {
-  const head = (major: number, n: number) =>
-    n < 24 ? Buffer.from([(major << 5) | n]) : n < 256 ? Buffer.from([(major << 5) | 24, n]) : n < 65536 ? Buffer.from([(major << 5) | 25, n >> 8, n & 255]) : Buffer.from([(major << 5) | 26, n >>> 24, (n >> 16) & 255, (n >> 8) & 255, n & 255]);
-  if (typeof v === "string") return Buffer.concat([head(3, Buffer.byteLength(v)), Buffer.from(v)]);
-  if (v instanceof Uint8Array) return Buffer.concat([head(2, v.length), v]);
-  if (Array.isArray(v)) return Buffer.concat([head(4, v.length), ...v.map(cborOf)]);
-  const entries = Object.entries(v as object);
-  return Buffer.concat([head(5, entries.length), ...entries.flatMap(([k, x]) => [cborOf(k), cborOf(x)])]);
-}
-
-// --- certificates made with openssl: a test root, an intermediate, and a leaf per attestation ---
-let dir = "";
-const ssl = (...args: string[]) => execFileSync("openssl", args, { cwd: dir, stdio: ["ignore", "pipe", "pipe"] });
-const derOf = (pemFile: string) => new Uint8Array(ssl("x509", "-in", pemFile, "-outform", "DER"));
-let rootPem = "", otherRootPem = "", middleDer = new Uint8Array();
-
+let attestFixture: ReturnType<typeof appAttestFixture>;
+let rootPem = "", otherRootPem = "";
 before(() => {
-  dir = mkdtempSync(path.join(os.tmpdir(), "attest-"));
-  for (const name of ["root", "other"]) {
-    ssl("ecparam", "-name", "secp384r1", "-genkey", "-noout", "-out", `${name}.key`);
-    ssl("req", "-x509", "-new", "-key", `${name}.key`, "-subj", `/CN=Test ${name}`, "-days", "30",
-      "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign", "-out", `${name}.pem`);
-  }
-  rootPem = readFileSync(path.join(dir, "root.pem"), "utf8");
-  otherRootPem = readFileSync(path.join(dir, "other.pem"), "utf8");
-  ssl("ecparam", "-name", "secp384r1", "-genkey", "-noout", "-out", "middle.key");
-  ssl("req", "-new", "-key", "middle.key", "-subj", "/CN=Test intermediate", "-out", "middle.csr");
-  writeFileSync(path.join(dir, "middle.ext"), "basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign\n");
-  ssl("x509", "-req", "-in", "middle.csr", "-CA", "root.pem", "-CAkey", "root.key", "-CAcreateserial", "-days", "30", "-extfile", "middle.ext", "-out", "middle.pem");
-  middleDer = derOf("middle.pem");
+  attestFixture = appAttestFixture();
+  ({ rootPem, otherRootPem } = attestFixture);
 });
-after(() => rmSync(dir, { recursive: true, force: true }));
-
-let leaves = 0;
-/** An attestation as the phone would send it, for `challenge`, with each part changeable. */
-function attest(challengeText: string, o: { appId?: string; counter?: number; aaguid?: Buffer; credentialId?: Buffer; nonceFor?: string } = {}) {
-  const n = ++leaves;
-  ssl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", `leaf${n}.key`);
-  const jwk = createPublicKey(readFileSync(path.join(dir, `leaf${n}.key`))).export({ format: "jwk" }) as { x: string; y: string };
-  const keyId = sha(Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, "base64url"), Buffer.from(jwk.y, "base64url")]));
-  const counter = Buffer.alloc(4);
-  counter.writeUInt32BE(o.counter ?? 0);
-  const credentialId = o.credentialId ?? keyId;
-  const idLength = Buffer.alloc(2);
-  idLength.writeUInt16BE(credentialId.length);
-  const authData = Buffer.concat([
-    sha(o.appId ?? PROOF.appleAppId), Buffer.from([0x40]), counter,
-    o.aaguid ?? Buffer.concat([Buffer.from("appattest"), Buffer.alloc(7)]), idLength, credentialId,
-    Buffer.from([0xa0]), // stands for the COSE key, which is not checked
-  ]);
-  const nonce = sha(authData, sha(o.nonceFor ?? challengeText));
-  ssl("req", "-new", "-key", `leaf${n}.key`, "-subj", `/CN=leaf ${n}`, "-out", `leaf${n}.csr`);
-  writeFileSync(path.join(dir, `leaf${n}.ext`), `1.2.840.113635.100.8.2=DER:3024A1220420${nonce.toString("hex")}\n`);
-  ssl("x509", "-req", "-in", `leaf${n}.csr`, "-CA", "middle.pem", "-CAkey", "middle.key", "-CAcreateserial", "-days", "30", "-extfile", `leaf${n}.ext`, "-out", `leaf${n}.pem`);
-  const attestation = cborOf({ fmt: "apple-appattest", attStmt: { x5c: [derOf(`leaf${n}.pem`), middleDer], receipt: new Uint8Array(8) }, authData });
-  return { attestation: new Uint8Array(attestation), keyId: keyId.toString("base64") };
+after(() => attestFixture.close());
+function attest(...args: Parameters<typeof attestFixture.attest>) {
+  return attestFixture.attest(...args);
 }
 
 function world(o: Partial<Proof> = {}) {
@@ -150,6 +103,11 @@ test("App Attest: a good attestation verifies against the root", () => {
   const a = attest(c);
   const v = verifyAppAttest({ ...a, challenge: c, now, root: rootPem, allowDevelopment: false });
   assert.equal(v.ok ? "ok" : v.reason, "ok");
+  if (!v.ok) return;
+  assert.equal(v.publicKey.length, 65);
+  assert.equal(v.publicKey[0], 4);
+  assert.equal(Buffer.from(sha(v.publicKey)).toString("base64"), a.keyId);
+  assert.equal(v.what, `ios|${Buffer.from(sha(v.publicKey)).toString("base64url")}`);
 });
 
 test("App Attest: each check refuses what it should", () => {
@@ -165,15 +123,94 @@ test("App Attest: each check refuses what it should", () => {
   assert.equal(check(good, { challenge: makeChallenge(SECRET, now).challenge }), "nonce", "another challenge");
   assert.equal(check(attest(c, { nonceFor: "something else" })), "nonce", "nonce over something else");
   assert.equal(check({ ...good, keyId: Buffer.alloc(32, 7).toString("base64") }), "key", "another key id");
+  assert.equal(check({ ...good, keyId: good.keyId.replace(/=+$/g, "") }), "key", "key id is not canonical base64");
+  assert.equal(check(attest(c, { curve: "secp384r1" })), "key", "leaf is not P-256");
   assert.equal(check(attest(c, { credentialId: Buffer.alloc(32, 9) })), "key", "credential id not the key");
   assert.equal(check(attest(c, { appId: "7R77MUH4FF.some.other.app" })), "app", "another app");
   assert.equal(check(attest(c, { counter: 1 })), "counter", "counter not zero");
   const development = attest(c, { aaguid: Buffer.from("appattestdevelop") });
   assert.equal(check(development), "environment", "development refused by default");
   assert.equal(check(development, { allowDevelopment: true }), "ok", "development when allowed");
+  const sandbox = attest(c, { aaguid: Buffer.from("appattestsandbox") });
+  assert.equal(check(sandbox), "environment", "sandbox refused by default");
+  assert.equal(check(sandbox, { allowDevelopment: true }), "ok", "sandbox when allowed");
   assert.equal(check(attest(c, { aaguid: Buffer.alloc(16) })), "environment", "unknown environment");
   assert.equal(check({ attestation: new Uint8Array([1, 2, 3]), keyId: good.keyId }), "format");
   assert.equal(check(good, { root: APPLE_APP_ATTEST_ROOT }), "chain", "Apple's real root did not sign a test certificate");
+});
+
+test("CBOR rejects a non-canonical length, a duplicate scalar key and a composite key", () => {
+  assert.throws(() => cbor(Uint8Array.of(0x18, 0x01)), /length/);
+  assert.throws(() => cbor(Uint8Array.of(0xa2, 0x61, 0x61, 0x01, 0x61, 0x61, 0x02)), /duplicate/);
+  assert.throws(() => cbor(Uint8Array.of(0xa2, 0x01, 0x02, 0x01, 0x03)), /duplicate/);
+  assert.throws(() => cbor(Uint8Array.of(0xa1, 0x41, 0x61, 0x01)), /key/);
+  assert.throws(() => cbor(Uint8Array.of(0x01, 0x00)), /trailing/);
+  assert.doesNotThrow(() => cbor(Uint8Array.of(0xa2, 0x01, 0x02, 0x61, 0x61, 0x03)));
+});
+
+test("App Attest: an assertion verifies for this binding, including signed trailing extensions", () => {
+  const now = soon();
+  const c = makeChallenge(SECRET, now).challenge;
+  const a = attest(c);
+  const attested = verifyAppAttest({ ...a, challenge: c, now, root: rootPem, allowDevelopment: false });
+  assert.equal(attested.ok, true);
+  if (!attested.ok) return;
+  const binding = `POST /api/b\n${c}`;
+  const reason = (assertion: Uint8Array, challenge = binding, key = attested.publicKey) => {
+    const v = verifyAppAssertion({ assertion, key, challenge });
+    return v.ok ? "ok" : v.reason;
+  };
+  const good = a.assertion(binding);
+  assert.equal(reason(good), "ok");
+  const authData = Buffer.concat([sha(PROOF.appleAppId), Buffer.from([0, 0, 0, 0, 1])]);
+  const directDigest = a.assertion(binding, { authenticatorData: authData, signingInput: Buffer.concat([authData, sha(binding)]) });
+  assert.equal(reason(directDigest), "ok", "the direct-digest signature still binds the same request");
+  assert.equal(reason(a.assertion(binding, { counter: 0 })), "ok", "a zero counter is not stored");
+  assert.equal(reason(a.assertion(binding, { counter: 9 })), "ok", "a later counter needs no stored one");
+  const trailing = Uint8Array.of(0xa2, 0x01, 0x01, 0x02, 0x63, 0x31, 0x2e, 0x30);
+  const extended = a.assertion(binding, { trailing });
+  assert.equal(reason(extended), "ok", "trailing extension bytes stay inside the signature");
+  const flippedExtension = Uint8Array.from(extended);
+  flippedExtension[flippedExtension.length - 1] ^= 0xff;
+  assert.equal(reason(flippedExtension), "signature", "a changed extension byte breaks the signature");
+  const flippedSignature = Uint8Array.from(good);
+  const signatureAt = Buffer.from(good).indexOf("signature") + "signature".length;
+  assert.equal(flippedSignature[signatureAt], 0x58);
+  flippedSignature[signatureAt + 2] ^= 0xff;
+  assert.equal(reason(flippedSignature), "signature", "a changed signature byte");
+  assert.equal(reason(good, binding + "x"), "signature", "another binding");
+  assert.equal(reason(a.assertion(binding, { appId: "7R77MUH4FF.some.other.app" })), "app");
+  assert.equal(reason(a.assertion(binding, { rawSignature: true })), "signature", "raw r||s is not DER");
+  assert.equal(reason(good, binding, attest(c).publicKey), "signature", "another key");
+  assert.equal(reason(Uint8Array.of(1, 2, 3)), "format");
+  const short = new Uint8Array(36);
+  short.set(sha(PROOF.appleAppId));
+  assert.equal(reason(a.assertion(binding, { authenticatorData: short })), "format", "shorter than the 37-byte prefix");
+});
+
+test("a key pass lasts thirty days and opens only for its own key", () => {
+  const now = soon();
+  const c = makeChallenge(SECRET, now).challenge;
+  const a = attest(c);
+  const attested = verifyAppAttest({ ...a, challenge: c, now, root: rootPem, allowDevelopment: false });
+  assert.equal(attested.ok, true);
+  if (!attested.ok) return;
+  const { key, expires } = makeKeyPass(SECRET, a.keyId, attested.publicKey, now);
+  assert.equal(expires, Math.floor((now + 30 * 86400000) / 1000) * 1000);
+  assert.match(key, /^k1\.\d+\.[A-Za-z0-9_-]{87}\.[A-Za-z0-9_-]{43}$/);
+  const opened = openKeyPass(SECRET, key, a.keyId, now);
+  assert.deepEqual(opened, attested.publicKey);
+  assert.deepEqual(openKeyPass(SECRET, key, a.keyId, expires - 1), attested.publicKey);
+  assert.equal(openKeyPass(SECRET, key, a.keyId, expires), null, "expired");
+  const other = attest(c);
+  assert.equal(openKeyPass(SECRET, key, other.keyId, now), null, "another key id");
+  assert.equal(openKeyPass(SECRET, key, a.keyId.replace(/=+$/g, ""), now), null, "key id without padding");
+  assert.equal(openKeyPass(new Uint8Array(Buffer.from("another secret, also long enough!!")), key, a.keyId, now), null, "another server");
+  assert.equal(openKeyPass(SECRET, key.slice(0, -1) + (key.endsWith("A") ? "B" : "A"), a.keyId, now), null, "changed mac");
+  const parts = key.split(".");
+  parts[2] = parts[2].slice(0, -1) + (parts[2].endsWith("A") ? "B" : "A");
+  assert.equal(openKeyPass(SECRET, parts.join("."), a.keyId, now), null, "changed public key");
+  assert.equal(openKeyPass(SECRET, "p1." + key.slice(3), a.keyId, now), null, "a link pass is not a key pass");
 });
 
 test("Play Integrity: the verdict must be this app, recognised by Play, on a device with integrity, for this challenge", () => {
@@ -302,8 +339,9 @@ test("making a link: a good pass, no pass, a bad pass, and the require-proof swi
   const strict = world({ require: true });
   const refused = await strict.make();
   assert.deepEqual([refused.status, error(refused)], [403, "proof"]);
-  const strictPass = ((await strict.passFor()).json as { pass: string }).pass;
-  assert.equal((await strict.make(strictPass)).status, 201);
+  const refusedPass = await strict.passFor();
+  assert.deepEqual([refusedPass.status, error(refusedPass)], [403, "proof"]);
+  assert.equal((await strict.make(pass)).status, 403, "requiring request proof closes legacy creates even with a valid pass");
 
   await w.settle();
   await strict.settle();
@@ -312,8 +350,8 @@ test("making a link: a good pass, no pass, a bad pass, and the require-proof swi
   assert.equal(counts["links:unproven"], 1);
   assert.equal(counts["pass:refused"], 1);
   const strictCounts = await strict.store.counts(strict.today());
-  assert.equal(strictCounts["links:refused_no_proof"], 1);
-  assert.equal(strictCounts["links:proven"], 1);
+  assert.equal(strictCounts["links:refused_no_proof"], 2);
+  assert.equal(strictCounts["links:proven"], undefined);
 });
 
 test("a pass is limited like an address: 10 in 10 minutes, whatever the network", async () => {
@@ -400,4 +438,22 @@ test("the proof endpoints are rate-limited", async () => {
   assert.equal(error(await challenge(w.deps, { client: "x" })), "slow_down");
   for (let i = 0; i < 10; i++) await prove(w.deps, { ...w.json({}), client: "x" });
   assert.equal(error(await prove(w.deps, { ...w.json({}), client: "x" })), "slow_down");
+});
+
+test("a create challenge binds Apple proof to one copy and is spent across independent limiters", async () => {
+  const w = world({ require: true });
+  const body = locked();
+  const c = (await challenge(w.deps, { client: "a", forCreate: true })).json as { challenge: string; create: boolean };
+  assert.equal(c.create, true);
+  const clientData = `POST /api/b\n${c.challenge}\n${sha(body).toString("base64url")}`;
+  const a = attest(clientData);
+  const proof = { platform: "ios", challenge: c.challenge, keyId: a.keyId, attestation: Buffer.from(a.attestation).toString("base64") };
+  const upload = (bytes: Uint8Array) => w.json({ locked: Buffer.from(bytes).toString("base64"), proof });
+  assert.equal(error(await create(w.deps, upload(locked(401)))), "proof", "the proof does not cover another copy");
+  const answers = await Promise.all([
+    create(w.deps, upload(body)),
+    create({ ...w.deps, limiter: new Limiter() }, upload(body)),
+  ]);
+  assert.deepEqual(answers.map(a => a.status).sort(), [201, 409]);
+  assert.equal(w.store.size, 1);
 });

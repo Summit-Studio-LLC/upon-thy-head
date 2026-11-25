@@ -5,9 +5,10 @@
 //   UpstashStore   Upstash Redis over its REST interface (kept; not used by the live site)
 //
 // A copy is exactly three things: the locked bytes, when it expires, and a hash of the stop token.
-// Nothing about who made it is ever kept.
+// Nothing about who made it is ever kept. A spent create challenge keeps only its hash and when
+// it expires: never the challenge itself, and nothing about a device.
 
-import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { access, link, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { neon } from "@neondatabase/serverless";
 
@@ -31,6 +32,14 @@ export interface Store {
   remove(id: string): Promise<void>;
   /** Erase every copy that expired before `now`. Returns how many. */
   sweep(now: number): Promise<number>;
+  /** Atomically mark a challenge used, by its hash only. False if already used. */
+  claimChallenge(hash: string, expires: number): Promise<boolean>;
+  /**
+   * True when this hash is already spent. A read only: it does not mark the hash, and it leaves
+   * an expired one in place (sweep, or Redis's own expiry, removes it). Overlapping callers are
+   * still settled by claimChallenge.
+   */
+  hasClaimedChallenge(hash: string): Promise<boolean>;
   /** Add to a day's totals (day is "2026-11-16", UTC) and return them. Totals carry no identity. */
   spend(day: string, links: number, bytes: number): Promise<Spent>;
   /**
@@ -73,7 +82,20 @@ export class MemoryStore implements Store {
   async remove(id: string) {
     this.copies.delete(id);
   }
+  private challenges = new Map<string, number>();
+  async claimChallenge(hash: string, expires: number) {
+    // No wait between the check and the mark, so two overlapping calls cannot both win.
+    if (this.challenges.has(hash)) return false;
+    this.challenges.set(hash, expires);
+    return true;
+  }
+  async hasClaimedChallenge(hash: string) {
+    return this.challenges.has(hash);
+  }
   async sweep(now: number) {
+    for (const [hash, expires] of this.challenges) {
+      if (expires <= now) this.challenges.delete(hash);
+    }
     let n = 0;
     for (const [id, kept] of this.copies) {
       const copy = unpack(kept);
@@ -106,11 +128,18 @@ export class MemoryStore implements Store {
   }
 }
 
+let challengeTemp = 0;
+
+// Next may load the store in more than one route bundle. Serialize the read-modify-write of
+// local totals per file in this process, including overlapping after() callbacks.
+const shared = globalThis as typeof globalThis & { uponThyHeadFileWrites?: Map<string, Promise<void>> };
+const fileWrites = shared.uponThyHeadFileWrites ??= new Map();
+
 /** A folder: one file per copy, one per day's totals. For this machine only. */
 export class FileStore implements Store {
   private dir: string;
   constructor(dir: string) {
-    this.dir = dir;
+    this.dir = path.resolve(dir);
   }
 
   private file = (id: string) => path.join(this.dir, `${id}.copy`);
@@ -135,9 +164,60 @@ export class FileStore implements Store {
   async remove(id: string) {
     await rm(this.file(id), { force: true });
   }
+  /**
+   * `<hash>.challenge`. The hash is the whole name, so two expiries cannot both land and a read
+   * is one exact path. The body is only the expiry, in milliseconds.
+   */
+  private challengeFile(hash: string) {
+    if (!/^[A-Za-z0-9_-]+$/.test(hash)) throw new Error("a challenge hash is base64url");
+    return path.join(this.dir, `${hash}.challenge`);
+  }
+  async claimChallenge(hash: string, expires: number) {
+    const final = this.challengeFile(hash);
+    // Counted before any wait, so two claims in this process never share a temporary name.
+    challengeTemp += 1;
+    const tmp = path.join(this.dir, `${expires}.${process.pid}.${challengeTemp}.challenge.tmp`);
+    await mkdir(this.dir, { recursive: true });
+    // Finish the body, then publish the hash's name as a second link to that inode. A sweep
+    // cannot see the name with a short write and read it as an earlier expiry. link fails if
+    // another store already published this hash.
+    await writeFile(tmp, String(expires), { flag: "wx" });
+    try {
+      await link(tmp, final);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+      throw error;
+    } finally {
+      await rm(tmp, { force: true });
+    }
+  }
+  async hasClaimedChallenge(hash: string) {
+    try {
+      await access(this.challengeFile(hash));
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+      throw error;
+    }
+  }
   async sweep(now: number) {
     let n = 0;
     for (const name of await readdir(this.dir).catch(() => [] as string[])) {
+      if (name.endsWith(".challenge.tmp")) {
+        // Left behind if a claim stopped after writing and before publish. The expiry is the
+        // first part of the name, so a half-written body is never parsed. Remove it only once
+        // that expiry has passed, not while a claim may still be publishing it.
+        const expires = Number(name.split(".")[0]);
+        if (Number.isFinite(expires) && expires <= now) await rm(path.join(this.dir, name), { force: true });
+        continue;
+      }
+      if (name.endsWith(".challenge")) {
+        const text = (await readFile(path.join(this.dir, name), "utf8").catch(() => "")).trim();
+        const expires = Number(text);
+        if (text !== "" && Number.isFinite(expires) && expires <= now) await rm(path.join(this.dir, name), { force: true });
+        continue;
+      }
       if (name.endsWith(".day") && name.slice(0, 10) < new Date(now - 2 * 86400000).toISOString().slice(0, 10)) await rm(path.join(this.dir, name), { force: true });
       if (!name.endsWith(".copy")) continue;
       const copy = await this.get(name.slice(0, -5));
@@ -151,23 +231,38 @@ export class FileStore implements Store {
   async spend(day: string, links: number, bytes: number) {
     await mkdir(this.dir, { recursive: true });
     const file = path.join(this.dir, `${day}.day`);
-    let was: Spent = { links: 0, bytes: 0 };
-    try {
-      was = JSON.parse(await readFile(file, "utf8")) as Spent;
-    } catch {}
-    const now = { links: was.links + links, bytes: was.bytes + bytes };
-    await writeFile(`${file}.tmp`, JSON.stringify(now));
-    await rename(`${file}.tmp`, file);
-    return now;
+    return this.update(file, async () => {
+      let was: Spent = { links: 0, bytes: 0 };
+      try {
+        was = JSON.parse(await readFile(file, "utf8")) as Spent;
+      } catch {}
+      const now = { links: was.links + links, bytes: was.bytes + bytes };
+      await writeFile(`${file}.tmp`, JSON.stringify(now));
+      await rename(`${file}.tmp`, file);
+      return now;
+    });
   }
   async count(day: string, what: string, by = 1) {
     await mkdir(this.dir, { recursive: true });
     const file = path.join(this.dir, `${day}.counts.day`);
-    const t = await this.counts(day);
-    t[what] = (t[what] ?? 0) + by;
-    await writeFile(`${file}.tmp`, JSON.stringify(t));
-    await rename(`${file}.tmp`, file);
-    return t[what];
+    return this.update(file, async () => {
+      const t = await this.counts(day);
+      t[what] = (t[what] ?? 0) + by;
+      await writeFile(`${file}.tmp`, JSON.stringify(t));
+      await rename(`${file}.tmp`, file);
+      return t[what];
+    });
+  }
+
+  private async update<T>(file: string, write: () => Promise<T>): Promise<T> {
+    const writeHere = (fileWrites.get(file) ?? Promise.resolve()).then(write);
+    const done = writeHere.then(() => {}, () => {});
+    fileWrites.set(file, done);
+    try {
+      return await writeHere;
+    } finally {
+      if (fileWrites.get(file) === done) fileWrites.delete(file);
+    }
   }
   async counts(day: string) {
     try {
@@ -215,6 +310,13 @@ export class UpstashStore implements Store {
   async remove(id: string) {
     await this.run("DEL", `b:${id}`);
   }
+  async claimChallenge(hash: string, expires: number) {
+    // The key is the hash. PXAT is that absolute expiry, so Redis drops the key even if sweep never runs.
+    return (await this.run<string | null>("SET", `challenge:${hash}`, String(expires), "NX", "PXAT", expires)) === "OK";
+  }
+  async hasClaimedChallenge(hash: string) {
+    return (await this.run<number>("EXISTS", `challenge:${hash}`)) === 1;
+  }
   async sweep(now: number) {
     // Redis has already erased what expired. This looks anyway, and erases anything that is past
     // its time or cannot be read.
@@ -257,9 +359,8 @@ export class UpstashStore implements Store {
 export type Query = (text: string, values: unknown[]) => Promise<Record<string, unknown>[]>;
 
 /**
- * Neon Postgres. Three small tables, made on first use: the locked copies, each day's totals, and
- * each day's named counts (added 2026-11-18 with CREATE TABLE IF NOT EXISTS, so a live database
- * gains it on the first request and nothing already there changes).
+ * Neon Postgres. Four small tables, made on first use: the locked copies, each day's totals and
+ * named counts, and spent create challenges.
  * Postgres does not erase a row when its time comes, so an expired copy stays until the daily
  * sweep; the service never hands out an expired copy (it checks `expires` itself).
  */
@@ -268,6 +369,7 @@ export class PostgresStore implements Store {
   private copies: string;
   private days: string;
   private tallies: string;
+  private challenges: string;
   private ready: Promise<unknown> | null = null;
 
   /** `prefix` names the tables (letters and underscores only), so a test can use its own. */
@@ -277,6 +379,7 @@ export class PostgresStore implements Store {
     this.copies = `${prefix}_copies`;
     this.days = `${prefix}_days`;
     this.tallies = `${prefix}_counts`;
+    this.challenges = `${prefix}_challenges`;
   }
 
   static at(url: string, prefix = "link") {
@@ -290,6 +393,7 @@ export class PostgresStore implements Store {
       await this.query(`CREATE INDEX IF NOT EXISTS ${this.copies}_expires ON ${this.copies} (expires)`, []);
       await this.query(`CREATE TABLE IF NOT EXISTS ${this.days} (day text PRIMARY KEY, links bigint NOT NULL DEFAULT 0, bytes bigint NOT NULL DEFAULT 0)`, []);
       await this.query(`CREATE TABLE IF NOT EXISTS ${this.tallies} (day text NOT NULL, what text NOT NULL, n bigint NOT NULL DEFAULT 0, PRIMARY KEY (day, what))`, []);
+      await this.query(`CREATE TABLE IF NOT EXISTS ${this.challenges} (hash text PRIMARY KEY, expires bigint NOT NULL)`, []);
     })().catch((error) => {
       this.ready = null; // try again on the next request
       throw error;
@@ -318,9 +422,23 @@ export class PostgresStore implements Store {
     await this.tables();
     await this.query(`DELETE FROM ${this.copies} WHERE id = $1`, [id]);
   }
+  async claimChallenge(hash: string, expires: number) {
+    await this.tables();
+    const rows = await this.query(
+      `INSERT INTO ${this.challenges} (hash, expires) VALUES ($1, $2) ON CONFLICT (hash) DO NOTHING RETURNING hash`,
+      [hash, expires],
+    );
+    return rows.length === 1;
+  }
+  async hasClaimedChallenge(hash: string) {
+    await this.tables();
+    const rows = await this.query(`SELECT 1 AS ok FROM ${this.challenges} WHERE hash = $1`, [hash]);
+    return rows.length === 1;
+  }
   async sweep(now: number) {
     await this.tables();
     const rows = await this.query(`WITH gone AS (DELETE FROM ${this.copies} WHERE expires <= $1 RETURNING 1) SELECT count(*)::int AS n FROM gone`, [now]);
+    await this.query(`DELETE FROM ${this.challenges} WHERE expires <= $1`, [now]);
     // a day's totals are only needed for that day; keep three, as the other stores do
     const old = new Date(now - 3 * 86400 * 1000).toISOString().slice(0, 10);
     await this.query(`DELETE FROM ${this.days} WHERE day < $1`, [old]);
