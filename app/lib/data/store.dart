@@ -523,18 +523,22 @@ class SqliteBlessingStore implements BlessingStore {
   Future<void> removePerson(String id, {Set<String>? only}) async {
     // never the person's own ring, whatever is asked
     if (id.isEmpty) return;
-    final all = _db.select('SELECT id, audio FROM blessings WHERE person_id = ?', [id]);
-    final rows = [for (final r in all) if (only == null || only.contains(r['id'])) r];
-    final stay = [for (final r in all) if (only != null && !only.contains(r['id'])) r['id'] as String];
-    for (final r in rows) {
-      await _deleteNote(r['id'] as String);
+    // their recording notes first, so a close part way never rebuilds one from its note
+    for (final r in _db.select('SELECT id FROM blessings WHERE person_id = ?', [id])) {
+      if (only == null || only.contains(r['id'])) await _deleteNote(r['id'] as String);
     }
-    _tx(_db, () {
-      for (final s in stay) {
-        _db.execute("UPDATE blessings SET person_id = '' WHERE id = ?", [s]);
+    // what is theirs is read again inside the one write, with nothing awaited between: a blessing
+    // put on their ring meanwhile is kept (on the person's own ring, with [only]); one counted but
+    // moved away meanwhile is not theirs any more, and is left as it is, recording and all
+    final rows = _tx(_db, () {
+      final all = _db.select('SELECT id, audio FROM blessings WHERE person_id = ?', [id]);
+      final gone = [for (final r in all) if (only == null || only.contains(r['id'])) r];
+      for (final r in all) {
+        if (only != null && !only.contains(r['id'])) _db.execute("UPDATE blessings SET person_id = '' WHERE id = ?", [r['id']]);
       }
       _db.execute('DELETE FROM blessings WHERE person_id = ?', [id]);
       _db.execute('DELETE FROM people WHERE id = ?', [id]);
+      return gone;
     });
     for (final r in rows) {
       await _deleteFile(r['audio'] as String);

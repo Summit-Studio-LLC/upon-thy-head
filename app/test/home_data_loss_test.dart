@@ -499,10 +499,9 @@ void main() {
       await tap(t, 'review-done');
       await tap(t, 'finish-confirm');
       expect(t.takeException(), isNull);
-      expect(_stage(t, 'read'), isTrue, reason: 'the reading page, as after any Done');
+      expect(_stage(t, 'review'), isTrue, reason: 'not finished: the page stays, to try again');
       expect(File(p.join(h.audioDir, b!.audio)).existsSync(), isTrue, reason: 'not erased: it stays');
       expect((await t.runAsync(() => h.store.get(b.id)))!.audio, b.audio);
-      await tap(t, 'read-edit');
       expect(find.byKey(const Key('listen')), findsOneWidget, reason: 'the page still has the recording to listen to');
     });
 
@@ -721,6 +720,31 @@ void main() {
       await h.store.close();
     });
 
+    test('B-d, during the removal: one put on their ring meanwhile stays; one moved away keeps its recording', () async {
+      final dir = Directory.systemTemp.createTempSync('remove_race');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final h = Home(dir, SqliteBlessingStore.open(p.join(dir.path, 'blessings.sqlite'), audioDir: p.join(dir.path, 'audio')));
+      Directory(h.audioDir).createSync();
+      await h.store.addPerson(Person(id: 'emma', name: 'Emma', created: DateTime.utc(2026, 11, 1)));
+      final counted = await _pendingDraft(h, 'counted-a', personId: 'emma');
+      final movedAway = await _pendingDraft(h, 'counted-b', personId: 'emma');
+      final arriving = await _pendingDraft(h, 'arrives', personId: '');
+      // the removal begins; before it can finish, one is put on their ring and one taken off it
+      final removal = h.store.removePerson('emma', only: {counted.id, movedAway.id});
+      arriving.personId = 'emma';
+      await h.store.update(arriving);
+      movedAway.personId = '';
+      await h.store.update(movedAway);
+      await removal;
+      expect(await h.store.get(counted.id), isNull);
+      expect((await h.store.get(arriving.id))!.personId, '', reason: 'never counted: kept, on the person\'s own ring');
+      expect(File(p.join(h.audioDir, arriving.audio)).existsSync(), isTrue);
+      final away = (await h.store.get(movedAway.id))!;
+      expect(away.audio, movedAway.audio);
+      expect(File(p.join(h.audioDir, movedAway.audio)).existsSync(), isTrue, reason: 'not theirs when it went: its recording stays');
+      await h.store.close();
+    });
+
     testWidgets('S-1: Done with nothing in the box never says the words stay', (t) async {
       final h = homeFolder(t);
       await t.runAsync(() => _pendingDraft(h, 'no-words', status: WordsStatus.written));
@@ -749,7 +773,8 @@ void main() {
       await tap(t, 'finish-confirm');
       expect(t.takeException(), isNull);
       expect((await t.runAsync(() => h.store.get(b!.id)))!.draft, isTrue);
-      expect(find.byKey(const Key('read-share')), findsNothing, reason: 'still a draft: it cannot leave the phone');
+      expect(_stage(t, 'review'), isTrue, reason: 'not finished: the page stays, to try again');
+      expect(_stage(t, 'read'), isFalse);
     });
 
     testWidgets('S-3: Replace mine never puts back a recording let go while the question was up', (t) async {

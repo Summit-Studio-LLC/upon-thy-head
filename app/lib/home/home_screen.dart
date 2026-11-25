@@ -1303,13 +1303,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // and the next launch removes it)
     final name = keepsRecording(b) ? '' : b.audio;
     if (name.isNotEmpty) b.audio = '';
-    var saved = false;
+    var saved = false, refused = false;
     try {
       await _store.update(b);
       saved = true;
     } on StateError {
       // deleted meanwhile
     } catch (e) {
+      refused = true;
       // not saved (the store could not take it): the blessing stays as it was, a draft with its
       // recording, in memory as in the store
       b
@@ -1330,7 +1331,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
     }
     if (mounted) setState(() {});
-    if (!mounted) return;
+    // refused: not finished, so the page stays, its Done still there to try again
+    if (!mounted || refused) return;
     if (arriving) return _entryArrives(b);
     if (identical(b, _aside) && _reviewFrom == Stage.home) _readFrom = Stage.home;
     _skyFor(SkyView.read);
@@ -1811,6 +1813,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         // recording then, as for any draft. Without a recording it is finished now.
         if (_audioOf(mine) == null) mine.draft = false;
         await _store.update(mine);
+        // its words written and its recording let go just then: the name of a file that is gone is
+        // not kept
+        if (mine.audio.isNotEmpty && _audioOf(mine) == null) await _store.eraseAudio(mine);
         id = mine.id;
       }
     } catch (e) {
@@ -2359,6 +2364,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // only what was counted when it was confirmed: a blessing put on their ring while the links were
     // being stopped stays, on the person's own ring
     await _store.removePerson(p.id, only: {for (final b in theirs) b.id});
+    // any copy held here still naming them (a page left open on one put on their ring meanwhile,
+    // which the store kept on the person's own ring) names no one, so a save never moves it back
+    for (final b in [..._blessings, ..._passing, ?_reviewing, ?_aside, ?_changing, ?_session.draft]) {
+      if (b.personId == p.id) b.personId = '';
+    }
     debugPrint('family: removed ${p.id}');
     await _reloadFamily();
     if (!mounted) return true;
