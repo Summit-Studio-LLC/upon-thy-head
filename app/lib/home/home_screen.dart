@@ -829,18 +829,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// "Review now" on the sheet: the oldest recovered blessing's review page.
   Future<void> _reviewRecovered() async {
     if (!_recoveredSheet || _stage != Stage.home) return;
+    // the rings as the store has them now: one of these may have been deleted from its reading page
+    await _reloadFamily();
+    if (!mounted || !_recoveredSheet || _stage != Stage.home || _locked) return;
     // the oldest still here, on the ring it was recorded for, which need not be the one showing (one
     // recorded while locked is the person's own); the sheet goes only once there is a page to open
     final r = _recovered.where((x) => _family.on(_family.known(x.personId)).any((b) => b.id == x.id)).firstOrNull;
     if (r == null) return;
-    final id = r.id;
     final ring = _family.known(r.personId);
-    setState(() => _recoveredSheet = false);
     if (ring != _ring) _setRing(ring);
-    final i = _blessings.indexWhere((b) => b.id == id);
+    final i = _blessings.indexWhere((b) => b.id == r.id);
+    if (i < 0) return;
+    setState(() => _recoveredSheet = false);
     _engine.setFocus(i);
     _showNow();
     await _openReview(_blessings[i], from: Stage.home);
+    // locked before the page could open: the sheet waits for the unlock again
+    if (mounted && _stage != Stage.review) setState(() => _recoveredSheet = true);
   }
 
   void _laterRecovered() => setState(() => _recoveredSheet = false);
@@ -1174,6 +1179,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // locked: unlock first; if not, stay here
     if (_locked && !await _askToUnlock()) return;
     if (_stage != Stage.after) return;
+    // locked again while the recording was being saved: stay here, the light as it is
+    await _saved;
+    if (!mounted || _locked || _stage != Stage.after) return;
     final i = await _joinSky();
     if (i == null) return;
     _showNow();
@@ -1190,7 +1198,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _knownTags = await _store.allTags();
     } catch (e) {
       // the page opens without tag suggestions
-      debugPrint('tags: $e');
+      _knownTags = const [];
+      debugPrint('tags: ${quiet(e)}');
     }
     // locked meanwhile (the app away past the limit): no page of a blessing while locked
     if (!mounted || _locked) return;
