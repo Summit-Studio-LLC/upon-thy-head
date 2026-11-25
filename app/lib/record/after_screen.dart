@@ -26,7 +26,12 @@ class AfterLayer extends StatefulWidget {
     this.words = WordsState.done,
     this.heard = true,
     this.audioPath,
+    this.locked = false,
   });
+
+  /// The app is locked: one neutral line, true whatever came of the recording; nothing of whether
+  /// words were heard, how far they are written, or when it was (rule 5).
+  final bool locked;
 
   /// The recording, while Android writes its words piece by piece ([WritingProgress]).
   final String? audioPath;
@@ -74,8 +79,8 @@ class _AfterLayerState extends State<AfterLayer> {
   Widget build(BuildContext context) {
     final p = widget.palette;
     final b = widget.blessing;
-    final writing = widget.words == WordsState.writing || widget.words == WordsState.none;
-    final (title, body) = switch (widget.words) {
+    final writing = !widget.locked && (widget.words == WordsState.writing || widget.words == WordsState.none);
+    final (title, body) = widget.locked ? (Strings.recordingKept, Strings.unlockToSeeIt) : switch (widget.words) {
       WordsState.unavailable => (Strings.recordingKept, Strings.wordsNotWrittenYet),
       WordsState.later => (Strings.recordingKept, Strings.wordsLater),
       WordsState.failed => (Strings.recordingKept, Strings.wordsNotWritten),
@@ -129,11 +134,11 @@ class _AfterLayerState extends State<AfterLayer> {
             ),
           ),
           // Android: how far the writing has come, or the download that lets the words be written
-          if (Phone.android && writing) ...[
+          if (Phone.android && writing && !widget.locked) ...[
             const SizedBox(height: 16),
             ConstrainedBox(constraints: const BoxConstraints(maxWidth: 320), child: WritingProgress(palette: p, path: widget.audioPath)),
           ],
-          if (Phone.android && widget.words == WordsState.later) ...[
+          if (Phone.android && widget.words == WordsState.later && !widget.locked) ...[
             const SizedBox(height: 20),
             // as wide as the buttons below it
             ModelOffer(palette: p, showBody: false, compact: true),

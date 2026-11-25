@@ -426,11 +426,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _wasLocked = now;
     now ? _hideBlessings() : _showBlessings();
     if (!now) _resumeShared();
+    if (!now) _resumeFirstRunAfterUnlock();
+  }
+
+  /// A first-run step the lock put off: once unlocked, on home with nothing over it (a recording
+  /// begun while locked, and its review, come first; build asks again after them).
+  void _resumeFirstRunAfterUnlock() {
     final pending = _afterUnlock;
-    if (!now && pending != null) {
-      _afterUnlock = null;
-      unawaited(_resumeFirstRun(pending));
-    }
+    if (pending == null || _locked || !mounted || _stage != Stage.home || _onboard != Onboard.none || _receiving) return;
+    _afterUnlock = null;
+    unawaited(_resumeFirstRun(pending));
   }
 
   /// Locked: nothing of any blessing stays on screen or in the sky. A recording under way, or its
@@ -561,6 +566,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     try {
       _passing = await _store.list(ownership: Ownership.passingOn);
     } catch (_) {}
+    // an entry passed along and left with nothing in it (the app closed on it) is not kept either
+    for (final b in _passing.where(isEmptyEntry).toList()) {
+      try {
+        await _store.delete(b.id);
+        _passing.remove(b);
+      } catch (_) {}
+    }
     final (settings, _) = await _speechSetup;
     final onRings = await _store.list(ownership: Ownership.forMe);
     var people = const <Person>[];
@@ -820,7 +832,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       // its review already finished, the recording goes now, as it would have at Done (_takeWords)
       final typed = _liveOf(stored).rawText.trim().isNotEmpty;
       if (!await _takeWords(stored.id, t.text, WordsStatus.written)) return; // deleted meanwhile
-      debugPrint(kDebugMode ? 'words: wrote ${stored.id} from its kept recording (typed: $typed)' : 'words: wrote from its kept recording (typed: $typed)');
+      debugPrint(kDebugMode ? 'words: wrote ${stored.id} from its kept recording (typed: $typed)' : 'words: wrote from its kept recording');
       if (!mounted) return;
       final reviewing = _reviewing?.id == stored.id && _stage == Stage.review;
       setState(() => _writing[stored.id] = WordsState.done);
@@ -1806,6 +1818,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         // as saved now: its words may have been written from its recording meanwhile (the recording
         // then let go), which the copy read when it arrived would put back
         final mine = await _store.get(a.mine.id) ?? a.mine;
+        // its For is now the sender's, never one the review page filled in
+        ReviewLayerState.forgetFilled(mine.id);
         a.record.writeOver(mine);
         // A recording kept with the person's own copy stays (Noah, 2026-11-16): it is still the
         // blessing as it was given. A draft with its recording stays a draft, so its review page
@@ -1833,7 +1847,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// The sky turns to blessing [id], with its reading page.
   Future<void> _openReceived(String id) async {
     await _reloadFamily();
-    if (!mounted || _locked) return;
+    if (!mounted) return;
+    if (_locked) {
+      // kept while locked: the ring the unlock brings back holds it, in focus
+      _blessings = _family.on(_ring);
+      final i = _blessings.indexWhere((b) => b.id == id);
+      if (i >= 0) _lockedFocus = i;
+      return;
+    }
     // on whichever ring it is (a new one is the person's own)
     final b = (await _store.get(id));
     if (!mounted || _locked || b == null || b.ownership != Ownership.forMe) return;
@@ -2122,8 +2143,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
     if (!mounted) return;
     if (_locked) {
-      // locked while it was read: the lock first, then this again, the file still waiting
-      _afterUnlock = FirstRunStart.shared;
+      // locked while it was read: the lock first. A blessing to read is kept as read and comes
+      // back after the unlock (never read again, nor taken a second time from the inbox); anything
+      // else is the usual first run then, and the file's own sheet after it.
+      if (a is ArrivalNew) {
+        _inbox.remove(f);
+        _shared = a.record.toBlessing(place: _where?.place ?? saltLakeTemple);
+        _sharedParked = Onboard.sharedLine;
+      } else {
+        _afterUnlock = FirstRunStart.opening;
+      }
       return _go(Onboard.none);
     }
     if (a is! ArrivalNew) {
@@ -2163,8 +2192,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (mounted) setState(() => _sharedBusy = false);
       return;
     }
-    await _lock.recheck();
-    await _settings?.setFirstRun(FirstRun.rest);
+    try {
+      await _lock.recheck();
+      await _settings?.setFirstRun(FirstRun.rest);
+    } catch (e) {
+      // kept: the preview goes all the same (the first run's next step is asked again next launch)
+      debugPrint('first run: ${quiet(e)}');
+    }
     if (!mounted) return;
     _shared = null;
     _sharedParked = null;
@@ -2596,6 +2630,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     if (_sharedParked != null && !_locked && _stage == Stage.home) WidgetsBinding.instance.addPostFrameCallback((_) => _resumeShared());
+    if (_afterUnlock != null && !_locked && _stage == Stage.home) WidgetsBinding.instance.addPostFrameCallback((_) => _resumeFirstRunAfterUnlock());
     final p = widget.palette;
     final mq = MediaQuery.of(context);
     final top = math.max(62.0, mq.viewPadding.top);
@@ -2971,6 +3006,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     // locked: no progress of its words either ("3 of 8 parts written")
                     audioPath: _locked ? null : _session.audioPath,
                     on: _stage == Stage.after,
+                    locked: _locked,
                     onReview: _reviewNow,
                     onSave: _saveForLater,
                   ),

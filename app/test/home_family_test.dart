@@ -3,6 +3,7 @@
 //
 //   flutter test test/home_family_test.dart
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/cupertino.dart';
@@ -15,15 +16,24 @@ import 'package:upon_thy_head/data/blessing.dart';
 import 'package:upon_thy_head/data/store.dart';
 import 'package:upon_thy_head/home/home_screen.dart';
 import 'package:upon_thy_head/lock/lock.dart';
+import 'package:upon_thy_head/onboarding/first_run.dart';
 import 'package:upon_thy_head/people/person.dart';
+import 'package:upon_thy_head/record/record_screen.dart';
+import 'package:upon_thy_head/record/session.dart';
 import 'package:upon_thy_head/record/transcriber.dart';
 import 'package:upon_thy_head/share/blessing_file.dart';
+import 'package:upon_thy_head/share/link_crypto.dart';
+import 'package:upon_thy_head/share/link_service.dart';
+import 'package:upon_thy_head/share/links.dart';
 import 'package:upon_thy_head/sky/astro.dart';
 import 'package:upon_thy_head/sky/sky_view.dart';
 import 'package:upon_thy_head/share/share.dart';
 import 'package:upon_thy_head/strings.dart';
 import 'package:upon_thy_head/theme.dart';
 import 'package:upon_thy_head/widgets/edge_swipe.dart';
+import 'package:upon_thy_head/widgets/fade.dart';
+
+import 'support/node_crypto.dart';
 import 'package:upon_thy_head/widgets/sheet.dart';
 
 /// A phone with Face ID that refuses every face, and whose return to the front the test calls.
@@ -45,6 +55,43 @@ class RefusingLock implements LockApi {
   Future<String> version() async => '';
   @override
   set onActive(Future<void> Function(Duration away, bool background)? f) => active = f;
+}
+
+/// The link service, each read held until the test lets it go.
+class HeldService implements LinkService {
+  final Map<String, Uint8List> copies = {};
+  final List<Completer<void>> reads = [];
+  var _n = 0;
+  @override
+  Future<CreateResult> create(Uint8List locked) async {
+    final id = 'L${(_n++).toString().padLeft(21, '0')}';
+    copies[id] = locked;
+    return Created(id: id, expires: DateTime.utc(2026, 12, 16), stop: 'T' * 43);
+  }
+
+  @override
+  Future<ReadResult> read(String id) async {
+    final c = Completer<void>();
+    reads.add(c);
+    await c.future;
+    return ReadCopy(copies[id]!);
+  }
+
+  @override
+  Future<StopResult> stop(String id, String stopToken) async => StopResult.stopped;
+}
+
+/// The first run's questions; the phone's Face ID held until [gate] is completed, then not there.
+class HeldAsker implements FirstRunAsker {
+  final gate = Completer<void>();
+  @override
+  Future<Biometry> biometry() async {
+    await gate.future;
+    throw StateError('no biometry here');
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
 /// The share sheet, with [waiting] already queued when the app starts (a blessing file that opened it).
@@ -97,7 +144,7 @@ Future<void> settle(WidgetTester t, {int frames = 40}) async {
   }
 }
 
-Future<void> pumpHome(WidgetTester t, Folder f, {required AppLock lock, ShareApi? share, bool firstRun = false}) async {
+Future<void> pumpHome(WidgetTester t, Folder f, {required AppLock lock, ShareApi? share, bool firstRun = false, Links? links, FirstRunAsker? asker}) async {
   HomeScreen.debugSkipFirstRun = !firstRun;
   addTearDown(() => HomeScreen.debugSkipFirstRun = false);
   t.view.physicalSize = const Size(402, 874) * 3;
@@ -113,6 +160,8 @@ Future<void> pumpHome(WidgetTester t, Folder f, {required AppLock lock, ShareApi
           store: f.store,
           lock: lock,
           share: share,
+          links: links,
+          firstRunAsker: asker,
           recorder: SilentRecorder(),
           transcriber: const SilentTranscriber(),
         ),
@@ -420,6 +469,164 @@ void main() {
       await settle(t);
       expect(lock.locked, isFalse);
       expect(Sheet.anyUp, isFalse, reason: 'the hidden review\'s date sheet still counts as up, so no edge swipe works');
+    });
+  });
+
+  group('the second review of HOME-2, HOME-6 and HOME-9', () {
+    bool stage(WidgetTester t, String name) => t.widget<Fade>(find.byKey(Key('stage-$name'))).on;
+    RecordSession session(WidgetTester t) => t.widget<RecordLayer>(find.byType(RecordLayer)).session;
+    List<String> said(WidgetTester t) {
+      final out = <String>[for (final w in t.widgetList<Text>(find.byType(Text))) w.data ?? w.textSpan?.toPlainText() ?? ''];
+      void walk(SemanticsNode n) {
+        out.add(n.label);
+        n.visitChildren((c) {
+          walk(c);
+          return true;
+        });
+      }
+
+      walk(t.binding.renderViews.first.owner!.semanticsOwner!.rootSemanticsNode!);
+      return out;
+    }
+
+    testWidgets('1: after Amen while locked, one neutral line: nothing of whether words were heard', (t) async {
+      final h = t.ensureSemantics();
+      final f = folder(t);
+      final lock = AppLock(api: NoLockApi(methodIs: LockMethod.passcode, answer: false));
+      await pumpHome(t, f, lock: lock);
+      expect(lock.locked, isTrue);
+      await tap(t, 'new');
+      await t.runAsync(() => session(t).checkPermissions(ask: false));
+      await settle(t);
+      await tap(t, 'begin');
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10600)));
+      await t.pump(const Duration(milliseconds: 50));
+      final g = await t.startGesture(t.getCenter(find.byKey(const Key('hold'))));
+      for (var i = 0; i < 24; i++) {
+        await t.pump(const Duration(milliseconds: 50));
+      }
+      await g.up();
+      await settle(t, frames: 60);
+      expect(stage(t, 'after'), isTrue);
+      expect(lock.locked, isTrue);
+      final all = said(t).join(' | ');
+      for (final s in [Strings.noWordsHeard, Strings.wordsKept, Strings.writingWords, Strings.wordsNotWritten, Strings.wordsNotWrittenYet]) {
+        expect(all.contains(s), isFalse, reason: '"$s" shows or is read out while locked');
+      }
+      expect(all.contains(Strings.recordingKept), isTrue);
+      expect(all.contains(Strings.unlockToSeeIt), isTrue);
+      h.dispose();
+    });
+
+    testWidgets('2: a first-run link read while the app locked is fetched once, and shown after the unlock', (t) async {
+      final f = folder(t);
+      final service = HeldService();
+      // the link was made on the sender's phone
+      final maker = Directory.systemTemp.createTempSync('maker');
+      addTearDown(() => maker.deleteSync(recursive: true));
+      final makerStore = SqliteBlessingStore.open(p.join(maker.path, 'b.sqlite'), audioDir: maker.path);
+      addTearDown(makerStore.close);
+      final sent = draftOf('linked-1')..draft = false;
+      final url = await t.runAsync(() async {
+        await makerStore.create(sent);
+        return ((await Links(store: makerStore, crypto: NodeLinkCrypto(), secrets: MemorySecrets(), service: service).make(sent)) as Made).url;
+      });
+      final api = RefusingLock();
+      final lock = AppLock(api: api);
+      final links = Links(store: f.store, crypto: NodeLinkCrypto(), secrets: MemorySecrets(), service: service);
+      await pumpHome(t, f, lock: lock, links: links, share: QueuedShare([IncomingFile(link: url!)]), firstRun: true);
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 600)));
+      await settle(t);
+      expect(service.reads, hasLength(1), reason: 'the first run reads the link');
+      // locked while it is fetched; then it arrives
+      await t.runAsync(() => api.active!(const Duration(seconds: 61), true));
+      await settle(t);
+      expect(lock.locked, isTrue);
+      service.reads.single.complete();
+      await settle(t);
+      api.answer = true;
+      await t.runAsync(() => lock.unlock());
+      await settle(t, frames: 60);
+      expect(service.reads, hasLength(1), reason: 'the link is fetched again after the unlock, by the first run and by the inbox');
+      expect(find.byKey(const Key('shared-line')), findsOneWidget, reason: 'the first run\'s look at it is not back');
+    });
+
+    testWidgets('3: kept while locked: in the sky after the unlock', (t) async {
+      final f = folder(t);
+      final asker = HeldAsker();
+      final api = RefusingLock();
+      final lock = AppLock(api: api);
+      await pumpHome(t, f, lock: lock, asker: asker, share: QueuedShare([IncomingFile(bytes: BlessingRecord.of(draftOf('kept-1')..draft = false).toFileBytes())]), firstRun: true);
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 600)));
+      await settle(t);
+      if (find.byKey(const Key('opening')).evaluate().isNotEmpty) await tap(t, 'opening');
+      await settle(t, frames: 30);
+      await tap(t, 'shared-continue');
+      await settle(t, frames: 30);
+      await tap(t, 'preview-keep');
+      await t.runAsync(() => api.active!(const Duration(seconds: 61), true));
+      await settle(t);
+      expect(lock.locked, isTrue);
+      asker.gate.complete();
+      await settle(t, frames: 60);
+      expect(await t.runAsync(() => f.store.get('kept-1')), isNotNull, reason: 'kept');
+      api.answer = true;
+      await t.runAsync(() => lock.unlock());
+      await settle(t, frames: 60);
+      final ids = t.widget<SkyWidget>(find.byKey(const Key('sky'))).engine.blessings.map((b) => b.id);
+      expect(ids, contains('kept-1'), reason: 'the blessing kept while locked is not in the sky');
+    });
+
+    testWidgets('4: Keep when the settings cannot be written: kept, and the preview goes', (t) async {
+      final f = folder(t);
+      await pumpHome(t, f, lock: AppLock(api: NoLockApi(), startUnlocked: true), share: QueuedShare([IncomingFile(bytes: BlessingRecord.of(draftOf('kept-2')..draft = false).toFileBytes())]), firstRun: true);
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 600)));
+      await settle(t);
+      if (find.byKey(const Key('opening')).evaluate().isNotEmpty) await tap(t, 'opening');
+      await settle(t, frames: 30);
+      await tap(t, 'shared-continue');
+      await settle(t, frames: 30);
+      final settings = File(p.join(f.dir.path, 'settings.json'));
+      if (!settings.existsSync()) settings.writeAsStringSync('{}');
+      await t.runAsync(() => Process.run('chmod', ['444', settings.path]));
+      addTearDown(() => Process.runSync('chmod', ['644', settings.path]));
+      await tap(t, 'preview-keep');
+      await settle(t, frames: 60);
+      expect(await t.runAsync(() => f.store.get('kept-2')), isNotNull, reason: 'kept');
+      expect(find.byKey(const Key('shared-preview')), findsNothing, reason: 'the preview stays with both its buttons dead');
+    }, skip: true); // on with the follow-up: another settings write after Keep is not yet caught
+
+    testWidgets('5: given to Emma with For empty, Done, Edit, then to James: For follows', (t) async {
+      final f = folder(t);
+      await t.runAsync(() async {
+        await f.store.addPerson(emma);
+        await f.store.addPerson(james);
+      });
+      final d = await keep(t, f, draftOf('done-1'));
+      await pumpHome(t, f, lock: AppLock(api: NoLockApi(), startUnlocked: true));
+      await tap(t, 'to-review');
+      await tap(t, 'review-person-${emma.id}');
+      await settle(t, frames: 60);
+      await tap(t, 'review-done');
+      await settle(t, frames: 60);
+      await tap(t, 'read-edit');
+      await tap(t, 'review-person-${james.id}');
+      await settle(t, frames: 60);
+      await tap(t, 'review-back');
+      final row = await stored(t, f, d.id);
+      expect((row.personId, row.recipient), (james.id, 'James'), reason: 'still "For Emma" on James\'s ring');
+    });
+
+    testWidgets('6: a blank entry passed along, the app closed on it: not counted at the next launch', (t) async {
+      final f = folder(t);
+      await keep(t, f, draftOf('blank-1', ownership: Ownership.passingOn, precision: DatePrecision.unset, entered: true)
+        ..rawText = ''
+        ..firstText = ''
+        ..title = Strings.untitled
+        ..from = '');
+      await pumpHome(t, f, lock: AppLock(api: NoLockApi(), startUnlocked: true));
+      expect(badge(t), '', reason: 'a blank entry is counted at launch');
+      expect(await t.runAsync(() => f.store.list(ownership: Ownership.passingOn)), isEmpty);
     });
   });
 

@@ -255,10 +255,10 @@ class ReviewLayerState extends State<ReviewLayer> with WidgetsBindingObserver {
     _title.text = Strings.isUntitled(b.title) ? '' : b.title;
     _from.text = b.from;
     _for.text = b.recipient;
-    // the name this page filled in, if For still holds just it and nothing but this page has saved
-    // the blessing since (a name typed is never in [_filledFor])
+    // the name this page filled in, if For still holds just it and this is the same copy (a name
+    // typed is never in [_filledFor])
     final filled = _filledFor[b.id];
-    _forFilled = filled != null && filled.saved == b.updated.millisecondsSinceEpoch && b.recipient == filled.name ? filled.name : null;
+    _forFilled = filled != null && filled.created == b.created.millisecondsSinceEpoch && b.recipient == filled.name ? filled.name : null;
     _tag.text = '';
     _words.text = _writing ? '' : b.rawText;
     _tags = [...b.tags];
@@ -320,11 +320,15 @@ class ReviewLayerState extends State<ReviewLayer> with WidgetsBindingObserver {
   String? _forFilled;
 
   /// For each blessing, the "For" name this page filled in from a family member, so a later move
-  /// still changes it after the page is closed and opened again; with when this page last saved it
-  /// ([Blessing.updated], to the millisecond, as the store keeps it), so a copy received or
-  /// replaced from outside, or written to by anything else, is not taken for it. Kept while the app
-  /// runs: after a relaunch, or any other save, a filled-in name counts as typed, and is left alone.
-  static final Map<String, ({String name, int saved})> _filledFor = {};
+  /// still changes it after the page is closed and opened again (Done and Edit too); with the copy's
+  /// [Blessing.created] (to the millisecond, as the store keeps it), so a copy deleted and received
+  /// again is not taken for it, and forgotten when a received copy is written over it
+  /// ([forgetFilled]). Kept while the app runs: after a relaunch a filled-in name counts as typed,
+  /// and is left alone.
+  static final Map<String, ({String name, int created})> _filledFor = {};
+
+  /// A received copy was written over blessing [id] ("Replace mine"): its For is the sender's.
+  static void forgetFilled(String id) => _filledFor.remove(id);
 
   /// "For me", a family member, or "Passing it along": saved at once, and the sky follows. An empty
   /// "For" takes the family member's name.
@@ -333,7 +337,7 @@ class ReviewLayerState extends State<ReviewLayer> with WidgetsBindingObserver {
     if (b == null || Whose.ofBlessing(b) == w || !widget.on) return;
     final f = forAfterWhose(text: _for.text, filled: _forFilled, to: w, people: widget.people);
     _forFilled = f.filled;
-    f.filled == null ? _filledFor.remove(b.id) : _filledFor[b.id] = (name: f.filled!, saved: 0);
+    f.filled == null ? _filledFor.remove(b.id) : _filledFor[b.id] = (name: f.filled!, created: b.created.millisecondsSinceEpoch);
     if (f.text != _for.text) {
       _setQuietly(_for, f.text);
       b.recipient = f.text.trim();
@@ -363,9 +367,6 @@ class ReviewLayerState extends State<ReviewLayer> with WidgetsBindingObserver {
     final b = _b;
     if (b != null && Polish.refresh(b) && mounted) setState(() {});
     await (_saving = widget.onSave());
-    // the name filled in holds for the copy as this page has just saved it
-    final m = b == null ? null : _filledFor[b.id];
-    if (b != null && m != null) _filledFor[b.id] = (name: m.name, saved: b.updated.millisecondsSinceEpoch);
   }
 
   /// "Polish the words": the changes found open on the changes screen; or, if there are none,

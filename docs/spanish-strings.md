@@ -104,6 +104,7 @@ right at the start of a line on its own?
 | The recording stays on this phone until you have reviewed the words. Then it is erased. | La grabación se queda en este teléfono hasta que hayas revisado las palabras. Después se borra. |
 | No words were heard | No se oyeron palabras |
 | The recording is kept | La grabación está guardada |
+| Unlock to see it. (under it, after Amen while locked) | Desbloquea para verla. |
 | The words could not be written on this phone yet. The recording stays here until they can be. | Todavía no se pudieron escribir las palabras en este teléfono. La grabación se queda aquí hasta que se pueda. |
 | The words could not be written this time. The recording stays on this phone. | Esta vez no se pudieron escribir las palabras. La grabación se queda en este teléfono. |
 | Review now | Revisar ahora |

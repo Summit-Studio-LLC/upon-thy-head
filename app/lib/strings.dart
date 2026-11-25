@@ -150,6 +150,7 @@ class Strings {
   static String get recordingKeptBody => _w.recordingKeptBody;
   static String get noWordsHeard => _w.noWordsHeard;
   static String get recordingKept => _w.recordingKept;
+  static String get unlockToSeeIt => _w.unlockToSeeIt;
   static String get wordsNotWrittenYet => _w.wordsNotWrittenYet;
   static String get wordsNotWritten => _w.wordsNotWritten;
   static String get reviewNow => _w.reviewNow;
@@ -518,6 +519,7 @@ extension WordsCatalogue on Words {
         'recordingKeptBody': recordingKeptBody,
         'noWordsHeard': noWordsHeard,
         'recordingKept': recordingKept,
+        'unlockToSeeIt': unlockToSeeIt,
         'wordsNotWrittenYet': wordsNotWrittenYet,
         'wordsNotWritten': wordsNotWritten,
         'reviewNow': reviewNow,
@@ -998,6 +1000,8 @@ class Words {
   String get recordingKeptBody => 'The recording stays on this phone until you have reviewed the words. Then it is erased.';
   String get noWordsHeard => 'No words were heard';
   String get recordingKept => 'The recording is kept';
+  // under it, after Amen while locked: nothing of what was heard, written or when (rule 5)
+  String get unlockToSeeIt => 'Unlock to see it.';
   String get wordsNotWrittenYet => 'The words could not be written on this phone yet. The recording stays here until they can be.';
   String get wordsNotWritten => 'The words could not be written this time. The recording stays on this phone.';
   String get reviewNow => 'Review now';
@@ -1699,6 +1703,8 @@ class _Spanish implements Words {
   String get noWordsHeard => 'No se oyeron palabras';
   @override
   String get recordingKept => 'La grabación está guardada';
+  @override
+  String get unlockToSeeIt => 'Desbloquea para verla.';
   @override
   String get wordsNotWrittenYet =>
       'Todavía no se pudieron escribir las palabras en este teléfono. La grabación se queda aquí hasta que se pueda.';
