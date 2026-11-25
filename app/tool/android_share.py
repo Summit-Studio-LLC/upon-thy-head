@@ -294,11 +294,13 @@ class Run:
         log = self.d.adb('logcat', '-d', '-s', 'share:I')
         check('9: PDF: handed over as application/pdf through the app\'s content address, no permission asked',
               'handed application/pdf' in log and 'content://dev.summitstudio.uponthyhead.files/share/' in log, log.strip().splitlines()[-1:])
-        names = self.d.sh(f'run-as {PKG} ls cache/share').split('\n')
-        pdf = [x.strip() for x in names if x.strip().endswith('.pdf')]
+        rels = [x.strip().split('cache/share/', 1)[-1]
+                for x in self.d.sh(f'run-as {PKG} find cache/share -type f').split('\n')
+                if x.strip().endswith('.pdf')]
+        pdf = [r.split('/', 1)[-1] for r in rels]
         local = os.path.join(self.out, pdf[0] if pdf else 'shared.pdf')  # pdf_check reads the name too
-        if pdf:
-            self.d.pull(f'cache/share/{pdf[0]}', local)
+        if rels:
+            self.d.pull(f'cache/share/{rels[0]}', local)
         self.close_chooser()
         expected = {'fileName': pdf[0] if pdf else '', 'title': 'Comfort before surgery', 'paper': 'letter',
                     'paragraphs': [s.strip() for s in re.split(r'\n\s*\n', self.row('Comfort before surgery')['polished_text']) if s.strip()],
@@ -507,12 +509,20 @@ class Run:
         log = self.d.adb('logcat', '-d', '-s', 'share:I')
         check('6: the file handed over as application/vnd.uponthyhead.blessing by content address',
               'handed application/vnd.uponthyhead.blessing' in log, log.strip().splitlines()[-1:])
-        names = [x.strip() for x in self.d.sh(f'run-as {PKG} ls cache/share').split('\n') if x.strip().endswith('.blessing')]
+        rels = [x.strip().split('cache/share/', 1)[-1]
+                for x in self.d.sh(f'run-as {PKG} find cache/share -type f').split('\n')
+                if x.strip().endswith('.blessing')]
+        names = [r.split('/', 1)[-1] for r in rels]
         local = os.path.join(self.out, 'shared.blessing')
-        if names:
-            self.d.pull(f'cache/share/{names[0]}', local)
+        if rels:
+            self.d.pull(f'cache/share/{rels[0]}', local)
         # what the receiving app is told: the name and type the provider gives
-        q = self.d.sh(f"content query --uri 'content://{PKG}.files/share/{urllib.parse.quote(names[0]) if names else 'x'}' 2>&1")
+        if rels and '/' in rels[0]:
+            token, file_name = rels[0].split('/', 1)
+            uri_path = f'{token}/{urllib.parse.quote(file_name)}'
+        else:
+            uri_path = 'x'
+        q = self.d.sh(f"content query --uri 'content://{PKG}.files/share/{uri_path}' 2>&1")
         self.close_chooser()
         self.server('start')
         try:

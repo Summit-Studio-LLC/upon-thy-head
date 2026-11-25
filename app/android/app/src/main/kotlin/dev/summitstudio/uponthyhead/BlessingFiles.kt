@@ -19,12 +19,16 @@ import java.io.FileNotFoundException
  * FileProvider would answer `application/octet-stream` for an extension Android does not know.
  *
  * Read only, one folder, not exported: an app sees a file only with the grant on the share intent.
+ * Each export is written into its own unguessable folder under that one, so a later export must
+ * never be readable through an earlier one's address.
  */
 class BlessingFiles : ContentProvider() {
     companion object {
+        private val TOKEN = Regex("^[0-9a-f]{32}$")
+
         fun authority(c: Context) = "${c.packageName}.files"
 
-        fun uriOf(c: Context, f: File): Uri = Uri.Builder().scheme("content").authority(authority(c)).appendPath("share").appendPath(f.name).build()
+        fun uriOf(c: Context, f: File): Uri = Uri.Builder().scheme("content").authority(authority(c)).appendPath("share").appendPath(f.parentFile!!.name).appendPath(f.name).build()
 
         fun typeOf(name: String) = when {
             name.endsWith(".blessing", true) -> ShareChannel.BLESSING_TYPE
@@ -38,10 +42,11 @@ class BlessingFiles : ContentProvider() {
     private fun fileOf(uri: Uri): File {
         val c = context ?: throw FileNotFoundException()
         val seg = uri.pathSegments
-        if (seg.size != 2 || seg[0] != "share") throw FileNotFoundException()
+        if (seg.size != 3 || seg[0] != "share" || !TOKEN.matches(seg[1])) throw FileNotFoundException()
         val dir = ShareChannel.folder(c).canonicalFile
-        val f = File(dir, seg[1]).canonicalFile
-        if (f.parentFile != dir || !f.isFile) throw FileNotFoundException()
+        val tokenDir = File(dir, seg[1]).canonicalFile
+        val f = File(tokenDir, seg[2]).canonicalFile
+        if (f.parentFile != tokenDir || tokenDir.parentFile != dir || !f.isFile) throw FileNotFoundException()
         return f
     }
 

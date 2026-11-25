@@ -28,6 +28,7 @@ import io.flutter.FlutterInjector
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.security.SecureRandom
 import java.util.Locale
 import kotlin.math.floor
 import kotlin.math.max
@@ -67,12 +68,22 @@ object ShareChannel {
     private var chosen = false
     private var showing = false
     private var lastItems: List<Map<String, Any?>> = emptyList()
+    private val random = SecureRandom()
+
+    /** The address of the last file handed out, so [clean] can take that read grant back. */
+    private var granted: Uri? = null
 
     // what arrived before Dart was ready
     private var listening = false
     private val waiting = mutableListOf<Map<String, Any?>>()
 
     fun folder(c: Context) = File(c.cacheDir, "share")
+
+    /** A fresh folder per export, so a later one must never be readable through an earlier one's address. */
+    private fun exportDir(c: Context): File {
+        val token = ByteArray(16).also(random::nextBytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        return File(folder(c), token).apply { mkdirs() }
+    }
 
     fun handle(activity: () -> Activity?, context: Context, call: MethodCall, result: MethodChannel.Result) {
         try {
@@ -90,7 +101,7 @@ object ShareChannel {
                     close()
                     clean(context)
                     val name = safeName(call.argument<String>("fileName"), "Blessing.pdf")
-                    val f = File(folder(context).apply { mkdirs() }, name)
+                    val f = File(exportDir(context), name)
                     SharedPdf(context, call.arguments as Map<*, *>).write(f)
                     sendFile(activity(), context, result, f, "application/pdf", call.argument<String>("title") ?: "")
                 }
@@ -99,7 +110,7 @@ object ShareChannel {
                     clean(context)
                     val name = safeName(call.argument<String>("fileName"), "Blessing.blessing")
                     val bytes = call.argument<ByteArray>("bytes") ?: return result.error("file", "no bytes", null)
-                    val f = File(folder(context).apply { mkdirs() }, name)
+                    val f = File(exportDir(context), name)
                     f.writeBytes(bytes)
                     sendFile(activity(), context, result, f, BLESSING_TYPE, call.argument<String>("title") ?: "")
                 }
@@ -160,6 +171,7 @@ object ShareChannel {
 
     private fun sendFile(a: Activity?, c: Context, result: MethodChannel.Result, f: File, type: String, title: String) {
         val uri = BlessingFiles.uriOf(c, f)
+        granted = uri
         val i = Intent(Intent.ACTION_SEND).apply {
             this.type = type
             putExtra(Intent.EXTRA_STREAM, uri)
@@ -220,6 +232,8 @@ object ShareChannel {
     }
 
     fun clean(c: Context) {
+        granted?.let { runCatching { c.revokeUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
+        granted = null
         folder(c).deleteRecursively()
     }
 
