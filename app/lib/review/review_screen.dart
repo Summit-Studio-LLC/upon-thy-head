@@ -1505,21 +1505,37 @@ class OwnershipChoice extends StatelessWidget {
 }
 
 /// Holds a field to [max] UTF-16 code units, as the blessing file's reader counts them (Flutter's
-/// own length limit counts whole characters, so 300 emoji would pass it at twice the length).
+/// own length limit counts whole characters, so 300 emoji would pass it at twice the length). Only
+/// what an edit puts in is cut: the words already there are never lost.
 class FitLimitFormatter extends TextInputFormatter {
   FitLimitFormatter(this.max);
   final int max;
 
   @override
   TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
-    if (newValue.text.length <= max) return newValue;
+    final o = oldValue.text, n = newValue.text;
+    // within the limit, or no longer than before (a deletion, even in a title kept longer before)
+    if (n.length <= max || n.length <= o.length) return newValue;
     // still composing (a keyboard that builds a character from several keys): wait for the result
     if (newValue.composing.isValid && !newValue.composing.isCollapsed) return newValue;
-    final text = fitLimit(newValue.text, max);
-    int at(int i) => i < 0 ? i : math.min(i, text.length);
+    // what the edit put in lies between what it left alone before and after
+    var pre = 0;
+    while (pre < o.length && pre < n.length && o.codeUnitAt(pre) == n.codeUnitAt(pre)) {
+      pre++;
+    }
+    var suf = 0;
+    while (suf < o.length - pre && suf < n.length - pre && o.codeUnitAt(o.length - 1 - suf) == n.codeUnitAt(n.length - 1 - suf)) {
+      suf++;
+    }
+    // never between the two halves of one character
+    if (pre > 0 && (n.codeUnitAt(pre - 1) & 0xfc00) == 0xd800) pre--;
+    if (suf > 0 && (n.codeUnitAt(n.length - suf) & 0xfc00) == 0xdc00) suf--;
+    final room = max - pre - suf;
+    if (room <= 0) return oldValue;
+    final put = fitLimit(n.substring(pre, n.length - suf), room);
     return TextEditingValue(
-      text: text,
-      selection: newValue.selection.copyWith(baseOffset: at(newValue.selection.baseOffset), extentOffset: at(newValue.selection.extentOffset)),
+      text: n.substring(0, pre) + put + n.substring(n.length - suf),
+      selection: TextSelection.collapsed(offset: pre + put.length),
     );
   }
 }

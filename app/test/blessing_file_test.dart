@@ -363,6 +363,21 @@ void main() {
       final emoji = f.formatEditUpdate(TextEditingValue.empty, TextEditingValue(text: '🙏' * 151));
       expect(emoji.text, '🙏' * 150);
       expect(f.formatEditUpdate(TextEditingValue.empty, const TextEditingValue(text: 'short')).text, 'short');
+      // a letter typed at the start of a full title: nothing already there is lost
+      final full = TextEditingValue(text: 'a' * 300, selection: const TextSelection.collapsed(offset: 0));
+      final atStart = f.formatEditUpdate(full, TextEditingValue(text: 'X${'a' * 300}', selection: const TextSelection.collapsed(offset: 1)));
+      expect(atStart.text, 'a' * 300);
+      // pasted into the middle of 290: only what fits of the paste goes in, the rest stays as it was
+      final some = TextEditingValue(text: '${'a' * 145}${'z' * 145}', selection: const TextSelection.collapsed(offset: 145));
+      final pasted = f.formatEditUpdate(some, TextEditingValue(text: '${'a' * 145}${'P' * 20}${'z' * 145}', selection: const TextSelection.collapsed(offset: 165)));
+      expect(pasted.text, '${'a' * 145}${'P' * 10}${'z' * 145}');
+      expect(pasted.selection, const TextSelection.collapsed(offset: 155));
+      // an emoji that does not fit whole is left out, never half of it
+      final odd = f.formatEditUpdate(TextEditingValue(text: 'a' * 299), TextEditingValue(text: '${'a' * 299}🙏'));
+      expect(odd.text, 'a' * 299);
+      // a title kept longer before the limit can still be shortened
+      final long = TextEditingValue(text: 'a' * 310);
+      expect(f.formatEditUpdate(long, TextEditingValue(text: 'a' * 309)).text, 'a' * 309);
     });
   });
 }
