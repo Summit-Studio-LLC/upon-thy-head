@@ -101,6 +101,8 @@ class _SheetState extends State<Sheet> {
               scopesRoute: true,
               explicitChildNodes: true,
               label: label,
+              // a scrub with focus in the sheet closes it, the same as a tap on its barrier
+              onDismiss: on ? onDismiss : null,
               child: ConstrainedBox(
                 constraints: BoxConstraints(maxHeight: room > 0 ? room : 0),
                 child: SingleChildScrollView(child: child),

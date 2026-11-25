@@ -133,4 +133,81 @@ void main() {
     expect(backs, 1);
     semantics.dispose();
   });
+
+  // The review page's date sheet lives inside the page the edge swipe wraps. A scrub must close
+  // that sheet, the way a tap on its barrier does, and only then go back. Going back while the
+  // sheet is still up leaves it registered, and every later edge swipe does nothing.
+  testWidgets('a scrub closes the sheet before it goes back', (t) async {
+    final semantics = t.ensureSemantics();
+    await phone(t);
+    await t.pumpWidget(MediaQuery(
+      data: const MediaQueryData(size: Size(400, 800), disableAnimations: true),
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: _PageWithSheet(onBack: () => backs++),
+      ),
+    ));
+    await t.pumpAndSettle();
+    expect(Sheet.anyUp, isTrue);
+
+    void dismiss(SemanticsNode node) =>
+        t.binding.renderViews.first.owner!.semanticsOwner!.performAction(node.id, SemanticsAction.dismiss);
+
+    dismiss(t.getSemantics(find.byKey(const Key('swipe'))));
+    await t.pump();
+    expect(backs, 0);
+
+    final panel = t.getSemantics(find.byWidgetPredicate(
+      (w) => w is Semantics && w.properties.scopesRoute == true && w.properties.label == 'Given',
+    ));
+    expect(panel.getSemanticsData().hasAction(SemanticsAction.dismiss), isTrue);
+    dismiss(panel);
+    await t.pump();
+    expect(t.widget<Sheet>(find.byType(Sheet)).on, isFalse);
+    expect(Sheet.anyUp, isFalse);
+
+    dismiss(t.getSemantics(find.byKey(const Key('swipe'))));
+    await t.pump();
+    expect(backs, 1);
+
+    await t.timedDragFrom(const Offset(5, 400), const Offset(180, 0), const Duration(milliseconds: 900));
+    await t.pumpAndSettle();
+    expect(backs, 2);
+    semantics.dispose();
+  });
+}
+
+/// The review page, shrunk to the date sheet: the sheet is the page's own child, and dismissing
+/// it only turns it off.
+class _PageWithSheet extends StatefulWidget {
+  const _PageWithSheet({required this.onBack});
+  final VoidCallback onBack;
+
+  @override
+  State<_PageWithSheet> createState() => _PageWithSheetState();
+}
+
+class _PageWithSheetState extends State<_PageWithSheet> {
+  var dating = true;
+
+  @override
+  Widget build(BuildContext context) {
+    return EdgeSwipeBack(
+      key: const Key('swipe'),
+      enabled: true,
+      onBack: widget.onBack,
+      child: Stack(children: [
+        const SizedBox.expand(child: Center(child: Text('page'))),
+        Sheet(
+          palette: Palette.vigil,
+          on: dating,
+          barrier: true,
+          label: 'Given',
+          panelKey: const Key('date-panel'),
+          onDismiss: () => setState(() => dating = false),
+          child: const SizedBox(height: 100, child: Text('the date')),
+        ),
+      ]),
+    );
+  }
 }
