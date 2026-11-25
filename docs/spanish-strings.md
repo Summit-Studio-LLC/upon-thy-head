@@ -317,7 +317,7 @@ Shown once, on a fresh install. The app's name is the same in both languages.
 | Optional (beside location's and Face ID's) | Opcional |
 | Allow (each row's button) | Permitir |
 | Allow microphone (VoiceOver, for that button; "Allow speech recognition", "Allow location", "Allow Face ID") | Permitir micrófono ("Permitir reconocimiento de voz", "Permitir ubicación", "Permitir Face ID") ★ without the article, as iOS labels its own switches. |
-| Off (a refused row, beside its Settings button) | Desactivado; Desactivada for Ubicación |
+| Off (a refused row, beside its Settings button) | Desactivado; Desactivada for Ubicación; Desactivadas for Android's Notificaciones (agrees with the row's name, on screen and to TalkBack) |
 | Settings (that button) | Configuración ★ the open question of "Ajustes" or "Configuración" applies here too. |
 | Open Settings to allow microphone (VoiceOver, for that button) | Abrir Configuración para permitir micrófono |
 | Not answered yet (VoiceOver, a row not yet answered) | Sin responder |
@@ -382,6 +382,7 @@ first-run step, After Amen, the review page and Settings.
 | The words will be written on this phone once its one-time download is done. The recording stays here until then. | Las palabras se escribirán en este teléfono cuando termine su descarga única. La grabación se queda aquí hasta entonces. | After Amen, without the download |
 | The words will be written on this phone once its one-time download is done. The recording is kept until then. You can also type them here. | Las palabras se escribirán en este teléfono cuando termine su descarga única. La grabación se guarda hasta entonces. También puedes escribirlas aquí. | Review page, without the download |
 | 3 of 12 parts written | 3 de 12 partes escritas | |
+| 0 of 1 part written | 0 de 1 parte escrita | A blessing in one part |
 | Writing goes on while the app is open. If you leave, it carries on from here next time. | Se sigue escribiendo mientras la app está abierta. Si sales, continúa desde aquí la próxima vez. | |
 | Carried on from part 4, where it stopped. | Continuó desde la parte 4, donde se había quedado. | |
 | Written on this phone. Listen back to check them: a word can be missed. | Escritas en este teléfono. Escucha la grabación para revisarlas: alguna palabra puede faltar. | Review page, above the words |
@@ -389,6 +390,32 @@ first-run step, After Amen, the review page and Settings.
 | On this phone, 58 MB | En este teléfono, 58 MB | Settings |
 | Not downloaded | Sin descargar | Settings |
 | Remove | Quitar | Settings |
+
+## Sending and stopping links (added 2026-11-25)
+
+| English | Spanish | Note |
+|---|---|---|
+| Its link keeps working until it stops. (after sending, a blessing passed along, with a live link) | Su enlace sigue funcionando hasta que se detenga. | |
+| Deleting this copy does not remove the shared file. (the same, sent only as a file) | Eliminar esta copia no borra el archivo compartido. | |
+| It will no longer open, and the locked copy is erased. Anyone who kept the blessing still has it. (stopping one blessing's link) | Ya no se abrirá y se borra la copia cerrada. Quien ya guardó la bendición la conserva. | |
+| … Anyone who saved blessings from this link still has them. (stopping a whole ring's link) | … Quien ya guardó bendiciones de este enlace las conserva. | |
+| Emma’s ring (a ring's link in Your links) | El anillo de Emma | Shown in the phone's language now, whichever language the link was made in. |
+
+## Lists of names
+
+"Kept for you by Dad and Mom" is "Guardadas para ti por Papá y Mamá". Before a name that begins with
+the sound of i, "y" becomes "e": "Ana e Isabel", "Ana e Hilda", "Ana e Íñigo"; but not where the i
+glides into the next vowel ("Ana y Hiedra", "Ana y Ian") or is a Y ("Ana y Yolanda"). ★ Decided by
+spelling, past any opening quotation mark ("Ana e «Isabel»"), so an English name such as "Ivy",
+said with "ai", still takes "e". No list in the app is joined with "o", so "u" before /o/ does not
+arise.
+
+## iOS's own text menu
+
+Flutter's Spanish for iOS's dictionary action, "Look Up", is "Mirar hacia arriba" (a literal
+mistranslation). The app overrides it with **"Consultar"**, the word iOS's own Spanish edit menu
+uses (`appLocalizationsDelegates` in `app/lib/cupertino_spanish.dart`, the list `main.dart` gives
+the app). Every other item in that menu is Flutter's Spanish.
 
 ## Words used throughout
 
