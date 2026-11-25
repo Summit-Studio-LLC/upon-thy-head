@@ -5,6 +5,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart' as m;
 import 'package:flutter/semantics.dart';
 
+import '../data/quiet.dart';
 import '../not_yet.dart';
 import '../share/link_service.dart';
 import '../share/links.dart';
@@ -172,7 +173,8 @@ class HandOverSheetState extends State<HandOverSheet> {
     try {
       done = await widget.onShare(url, Strings.ringOf(name));
     } catch (e) {
-      debugPrint('hand over: $e');
+      // never the error itself: it can carry the link (its key) or the name
+      debugPrint('hand over: ${quiet(e)}');
     }
     if (!_still(opening, personId) || !mounted) return;
     _busy = false;
