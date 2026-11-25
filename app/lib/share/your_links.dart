@@ -125,7 +125,7 @@ class YourLinksLayerState extends State<YourLinksLayer> {
           on: widget.on && _asking != null,
           barrier: true,
           title: Strings.stopQ,
-          body: Strings.stopBody,
+          body: _isRing(_asking) ? Strings.stopRingBody : Strings.stopBody,
           dangerLabel: Strings.stopLink,
           safeLabel: Strings.cancel,
           onDanger: _stop,
@@ -136,6 +136,16 @@ class YourLinksLayerState extends State<YourLinksLayer> {
         ),
       ),
     ]);
+  }
+
+  /// A whole ring's link (share/links.dart), not one blessing's.
+  static bool _isRing(SentLink? l) => l != null && l.blessingId.startsWith(ringLinkId(''));
+
+  /// Its name in the phone's language now: a ring's ("Emma’s ring") whichever language it was made
+  /// in, an untitled blessing's word, or the title as typed.
+  static String _title(SentLink l) {
+    if (_isRing(l)) return Strings.ringShown(l.title);
+    return Strings.isUntitled(l.title) ? Strings.untitled : l.title;
   }
 
   Widget _row(Palette p, SentLink l, DateTime now) {
@@ -154,7 +164,7 @@ class YourLinksLayerState extends State<YourLinksLayer> {
         Row(children: [
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(Strings.isUntitled(l.title) ? Strings.untitled : l.title, style: serif(19, 25, live ? p.ink : p.ink3)),
+              Text(_title(l), style: serif(19, 25, live ? p.ink : p.ink3)),
               const SizedBox(height: 3),
               Text(line, key: Key('link-line-${l.id}'), style: sans(13, 18, live ? p.ink2 : p.ink3)),
             ]),
