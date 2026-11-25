@@ -3,6 +3,8 @@
 //
 // The key never leaves this page: the only request made is for /api/b/<id>, the fragment is never
 // put in a request, a log, storage or the page's title, and the address is left exactly as it came.
+// The blessing's own title and names never go in the title either: a browser keeps the tab's title
+// in its history.
 
 import { ID_PATTERN, LinkError, keptChanges, keyFromFragment, open, paragraphs, polished, readShared } from "./format.js";
 import { STORES } from "./stores.js";
@@ -89,7 +91,7 @@ function blessingArticle(record, until, inRing = false) {
 
 function showBlessing(record, expires) {
   const until = expires ? day(expires) : "";
-  document.title = `${record.title || w.untitled} · ${w.brand}`;
+  document.title = `${w.pageTitle} · ${w.brand}`;
   show("open", [blessingArticle(record, until)]);
   showKeep(until, w.keepButton);
 }
@@ -125,7 +127,12 @@ function showKeep(until, label) {
   keep.hidden = false;
 }
 
+// The part after "#" can change without a reload. A run still waiting must not draw once a newer
+// one has taken its place.
+let generation = 0;
+
 async function run() {
+  const mine = ++generation;
   const id = location.pathname.split("/").filter(Boolean).pop() ?? "";
   if (!ID_PATTERN.test(id)) return message("gone", w.gone);
   let key;
@@ -138,19 +145,24 @@ async function run() {
   try {
     response = await fetch(`/api/b/${id}`, { cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer" });
   } catch {
+    if (mine !== generation) return;
     return message("offline", w.offline, true);
   }
+  if (mine !== generation) return;
   if (response.status === 410 || response.status === 404) return message("gone", w.gone);
   if (response.status === 429) return message("busy", w.busy, true);
   if (!response.ok) return message("offline", w.offline, true);
   try {
     const locked = new Uint8Array(await response.arrayBuffer());
+    if (mine !== generation) return;
     const expires = new Date(response.headers.get("Blessing-Expires") ?? "");
     const shared = readShared(await open(locked, key));
+    if (mine !== generation) return;
     const until = Number.isNaN(expires.getTime()) ? null : expires;
     if (shared.kind === "ring") showRing(shared, until);
     else showBlessing(shared.record, until);
   } catch (error) {
+    if (mine !== generation) return;
     const code = error instanceof LinkError ? error.code : "record";
     if (code === "newer") return message("newer", w.newer);
     if (code === "locked" || code === "key") return message("key", w.key);
@@ -158,6 +170,14 @@ async function run() {
   }
 }
 
-show("opening", [el("p", "opening", w.opening)]);
-if (!globalThis.crypto?.subtle) message("unreadable", w.unreadable);
-else run();
+// Each attempt starts from the opening state, with nothing of a previous blessing left up.
+function start() {
+  document.title = `${w.pageTitle} · ${w.brand}`;
+  keep.hidden = true;
+  show("opening", [el("p", "opening", w.opening)]);
+  if (!globalThis.crypto?.subtle) message("unreadable", w.unreadable);
+  else run();
+}
+
+addEventListener("hashchange", start);
+start();
