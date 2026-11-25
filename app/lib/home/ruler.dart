@@ -29,12 +29,26 @@ class Ruler extends StatelessWidget {
   /// Called with the index of the blessing nearest the touch; [fresh] is true on first contact.
   final void Function(int index, {required bool fresh}) onPick;
 
+  // the blessings come oldest first by the minute, but a clock offset can put a later one in an
+  // earlier year on its own calendar: the bar begins with the earliest year of any of them
   DateTime get _start {
-    final first = blessings.isEmpty ? now : blessings.first.local;
+    var first = blessings.isEmpty ? now : blessings.first.local;
+    for (final x in blessings) {
+      if (x.local.year < first.year) first = x.local;
+    }
     final b = begins;
     return DateTime.utc((b != null && b.isBefore(first) ? b : first).year);
   }
-  DateTime get _end => DateTime.utc(now.year + 1);
+
+  // a blessing's own year can be next year while it is still this year here, so the bar runs a year
+  // past the later of them
+  DateTime get _end {
+    var y = now.year;
+    for (final b in blessings) {
+      if (b.local.year > y) y = b.local.year;
+    }
+    return DateTime.utc(y + 1);
+  }
 
   double _frac(DateTime t) =>
       (t.millisecondsSinceEpoch - _start.millisecondsSinceEpoch) / (_end.millisecondsSinceEpoch - _start.millisecondsSinceEpoch);

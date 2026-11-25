@@ -1,5 +1,8 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:upon_thy_head/data/blessing.dart';
 import 'package:upon_thy_head/home/ruler.dart';
+import 'package:upon_thy_head/theme.dart';
 
 void main() {
   // the years' labels on home's date bar (fault of 2026-11-21: a ring from 1998 printed
@@ -44,5 +47,71 @@ void main() {
       expect(years.every((y) => y % 5 == 0), isTrue, reason: '$years');
       expect(years.length, greaterThanOrEqualTo(3));
     });
+  });
+
+  // 18:00Z on New Year's Eve, fourteen hours ahead, is already next year's morning, while here
+  // the year has not turned: the bar used to run from that year to the same year and divide by zero
+  testWidgets('a blessing across the date line keeps the bar a year long and the dot on a real point', (tester) async {
+    await tester.pumpWidget(Directionality(
+      textDirection: TextDirection.ltr,
+      child: MediaQuery(
+        data: const MediaQueryData(),
+        child: Center(
+          child: SizedBox(
+            width: 330,
+            child: Ruler(
+              blessings: [
+                Blessing(
+                  id: 'a',
+                  title: 'A',
+                  from: '',
+                  utc: DateTime.utc(2025, 12, 31, 18),
+                  utcOffset: const Duration(hours: 14),
+                  place: samplePlace,
+                ),
+              ],
+              focus: 0,
+              palette: Palette.lamplight,
+              now: DateTime(2025, 12, 31, 10),
+              onPick: (_, {required fresh}) {},
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final dot = tester.widgetList<Positioned>(find.byType(Positioned)).singleWhere((p) => p.width == 20);
+    expect(dot.left!.isFinite, isTrue);
+  });
+
+  // the earlier minute fourteen hours ahead is next year; the later one, twelve behind, still this
+  // year: both dots on the bar
+  testWidgets('blessings either side of the date line both sit on the bar', (tester) async {
+    Blessing at(String id, DateTime utc, int hours) =>
+        Blessing(id: id, title: id, from: '', utc: utc, utcOffset: Duration(hours: hours), place: samplePlace);
+    await tester.pumpWidget(Directionality(
+      textDirection: TextDirection.ltr,
+      child: MediaQuery(
+        data: const MediaQueryData(),
+        child: Center(
+          child: SizedBox(
+            width: 330,
+            child: Ruler(
+              blessings: [at('a', DateTime.utc(2025, 12, 31, 11), 14), at('b', DateTime.utc(2025, 12, 31, 12), -12)],
+              focus: 1,
+              palette: Palette.lamplight,
+              now: DateTime(2026, 1, 2, 10),
+              onPick: (_, {required fresh}) {},
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    for (final dot in tester.widgetList<Positioned>(find.byType(Positioned)).where((p) => p.width == 20)) {
+      expect(dot.left! + 10, inInclusiveRange(0, 330), reason: 'a dot off the bar');
+    }
   });
 }
