@@ -36,7 +36,10 @@ class RunnerTests: XCTestCase {
     XCTAssertEqual(blessingBytes(BlessingInbox.read(later)), Data("share9-later".utf8))
     BlessingInbox.removeEmptyInbox()
     XCTAssertFalse(fm.fileExists(atPath: inbox.path), "Documents/Inbox should be gone after the batch")
+  }
 
+  /// On its own, so a sandbox that refuses the write skips only this check.
+  func testAFileOutsideTheAppIsLeftAlone() throws {
     try assertFileOutsideHomeIsLeftAlone()
   }
 

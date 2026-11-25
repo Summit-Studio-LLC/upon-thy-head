@@ -589,8 +589,8 @@ enum BlessingInbox {
         coordinated = ["bytes": FlutterStandardTypedData(bytes: data), "name": u.lastPathComponent]
       }
     }
-    // its domain and code only: the description names the file, and so the blessing (rule 2)
-    if let err { NSLog("receive: %@ %d", err.domain, err.code) }
+    // nothing of the error: its description names the file, and a file provider's domain could too
+    if err != nil { NSLog("receive: a file could not be coordinated") }
     return coordinated
   }
 
@@ -617,8 +617,8 @@ enum BlessingInbox {
   /// what is left is a file iOS has put there for a handover still to come, which must not be lost;
   /// `ready` sweeps whatever a crash left, at the next launch.
   static func removeEmptyInbox() {
-    let fm = FileManager.default
-    if (try? fm.contentsOfDirectory(atPath: inbox.path))?.isEmpty == true { try? fm.removeItem(at: inbox) }
+    // rmdir removes only an empty folder, checked as it removes, so a file arriving at that moment stays
+    _ = inbox.withUnsafeFileSystemRepresentation { $0.map { rmdir($0) } }
   }
 
   /// Tests: any `.blessing` file anywhere in the app's folders.
