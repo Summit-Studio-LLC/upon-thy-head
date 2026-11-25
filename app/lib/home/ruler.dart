@@ -29,37 +29,34 @@ class Ruler extends StatelessWidget {
   /// Called with the index of the blessing nearest the touch; [fresh] is true on first contact.
   final void Function(int index, {required bool fresh}) onPick;
 
-  // the blessings come oldest first by the minute, but a clock offset can put a later one in an
-  // earlier year on its own calendar: the bar begins with the earliest year of any of them
-  DateTime get _start {
-    var first = blessings.isEmpty ? now : blessings.first.local;
+  // Both ends as wall-clock years, worked out once a build. The blessings come oldest first by the minute,
+  // but a clock offset can put a later one in an earlier year on its own calendar, or the first one
+  // already in next year while it is still this year here: the bar runs from the earliest year of
+  // any of them (or of the birth) to a year past the latest of them and now, never less than a year.
+  _Span _span() {
+    var from = blessings.isEmpty ? now.year : blessings.first.local.year;
+    var to = now.year;
     for (final x in blessings) {
-      if (x.local.year < first.year) first = x.local;
+      final y = x.local.year;
+      if (y < from) from = y;
+      if (y > to) to = y;
     }
+    // the birth is a calendar day, compared as one, never as an instant in this phone's zone
     final b = begins;
-    return DateTime.utc((b != null && b.isBefore(first) ? b : first).year);
+    if (b != null && b.year < from) from = b.year;
+    if (from > to) to = from;
+    return _Span(DateTime.utc(from), DateTime.utc(to + 1));
   }
 
-  // a blessing's own year can be next year while it is still this year here, so the bar runs a year
-  // past the later of them
-  DateTime get _end {
-    var y = now.year;
-    for (final b in blessings) {
-      if (b.local.year > y) y = b.local.year;
-    }
-    return DateTime.utc(y + 1);
-  }
-
-  double _frac(DateTime t) =>
-      (t.millisecondsSinceEpoch - _start.millisecondsSinceEpoch) / (_end.millisecondsSinceEpoch - _start.millisecondsSinceEpoch);
 
   void _pick(Offset local, double width, {required bool fresh}) {
     if (blessings.isEmpty) return;
+    final span = _span();
     final x = local.dx / width;
     var best = 0;
     var bd = double.infinity;
     for (var i = 0; i < blessings.length; i++) {
-      final d = (_frac(blessings[i].local) - x).abs();
+      final d = (span.frac(blessings[i].local) - x).abs();
       if (d < bd) {
         bd = d;
         best = i;
@@ -70,6 +67,7 @@ class Ruler extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final span = _span();
     return LayoutBuilder(builder: (context, box) {
       final w = box.maxWidth;
       // VoiceOver and TalkBack: a slider over the blessings, its value the one in focus; a swipe up
@@ -94,10 +92,10 @@ class Ruler extends StatelessWidget {
           height: 48,
           width: w,
           child: Stack(clipBehavior: Clip.none, children: [
-            Positioned.fill(child: CustomPaint(painter: _TicksPainter(this))),
+            Positioned.fill(child: CustomPaint(painter: _TicksPainter(this, span))),
             for (var i = 0; i < blessings.length; i++)
               Positioned(
-                left: _frac(blessings[i].local) * w - 10,
+                left: span.frac(blessings[i].local) * w - 10,
                 top: 0.5,
                 width: 20,
                 height: 20,
@@ -177,20 +175,30 @@ List<({int year, double centre})> rulerYearLabels({
   return out;
 }
 
+/// The bar's first and last instants: January 1st of its first year, and of the year after its last.
+class _Span {
+  const _Span(this.start, this.end);
+  final DateTime start, end;
+
+  /// How far along the bar [t] is, 0 at its start and 1 at its end.
+  double frac(DateTime t) => (t.millisecondsSinceEpoch - start.millisecondsSinceEpoch) / (end.millisecondsSinceEpoch - start.millisecondsSinceEpoch);
+}
+
 class _TicksPainter extends CustomPainter {
-  _TicksPainter(this.r);
+  _TicksPainter(this.r, this.s);
   final Ruler r;
+  final _Span s;
 
   @override
   void paint(Canvas canvas, Size size) {
     final ink = r.palette.ink;
-    final years = r._end.year - r._start.year;
+    final years = s.end.year - s.start.year;
     final sparse = years > 4;
     final paint = Paint()..strokeWidth = 1;
     for (var m = 0; m <= years * 12; m++) {
       if (sparse && m % 3 != 0) continue;
-      final t = DateTime.utc(r._start.year, 1 + m);
-      final x = (r._frac(t) * size.width).roundToDouble() + .5;
+      final t = DateTime.utc(s.start.year, 1 + m);
+      final x = (s.frac(t) * size.width).roundToDouble() + .5;
       final year = m % 12 == 0;
       paint.color = ink.withValues(alpha: t.isAfter(r.now) ? .09 : (year ? .5 : .22));
       canvas.drawLine(Offset(x, year ? 4 : 10), Offset(x, 15), paint);
@@ -199,11 +207,11 @@ class _TicksPainter extends CustomPainter {
     final style = sans(11, 14, r.palette.ink3).copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
     TextPainter label(int year) => TextPainter(text: TextSpan(text: '$year', style: style), textDirection: TextDirection.ltr)..layout();
     // the widest of the years shown (all four figures wide, the figures of one width)
-    final first = label(r._start.year), last = label(r._end.year - 1);
+    final first = label(s.start.year), last = label(s.end.year - 1);
     final widest = first.width > last.width ? first.width : last.width;
     first.dispose();
     last.dispose();
-    for (final l in rulerYearLabels(startYear: r._start.year, years: years, width: size.width, labelWidth: widest)) {
+    for (final l in rulerYearLabels(startYear: s.start.year, years: years, width: size.width, labelWidth: widest)) {
       final tp = label(l.year);
       tp.paint(canvas, Offset(l.centre - tp.width / 2, 22));
       tp.dispose();
@@ -212,5 +220,5 @@ class _TicksPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_TicksPainter old) =>
-      old.r.blessings != r.blessings || old.r.palette != r.palette || old.r.now.year != r.now.year;
+      old.r.blessings != r.blessings || old.r.palette != r.palette || old.r.now.year != r.now.year || old.s.start != s.start || old.s.end != s.end;
 }
