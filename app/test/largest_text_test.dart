@@ -15,18 +15,20 @@ import 'package:upon_thy_head/data/settings.dart';
 import 'package:upon_thy_head/home/home_screen.dart' show UnlockButton;
 import 'package:upon_thy_head/lock/lock.dart';
 import 'package:upon_thy_head/place/where.dart';
+import 'package:upon_thy_head/read/read_screen.dart';
 import 'package:upon_thy_head/record/record_screen.dart';
 import 'package:upon_thy_head/record/session.dart';
 import 'package:upon_thy_head/record/transcriber.dart';
 import 'package:upon_thy_head/review/date_sheet.dart';
 import 'package:upon_thy_head/review/review_screen.dart';
 import 'package:upon_thy_head/settings/settings_screen.dart';
+import 'package:upon_thy_head/sky/placement.dart';
 import 'package:upon_thy_head/strings.dart';
 import 'package:upon_thy_head/theme.dart';
 import 'package:upon_thy_head/widgets/scrims.dart';
 
 import 'lock_place_test.dart' show FakeLocator;
-import 'screen_reader_test.dart' show FakePlayer;
+import 'screen_reader_test.dart' show FakePlayer, FakeShare, surgery;
 
 const p = Palette.lamplight;
 
@@ -79,6 +81,15 @@ void inside(WidgetTester t, Finder text, Finder box) {
   final r = t.getRect(find.descendant(of: text, matching: find.byType(RichText), matchRoot: true).first);
   final b = t.getRect(box);
   expect(r.top >= b.top - .5 && r.bottom <= b.bottom + .5, isTrue, reason: 'text $r is cut by its box $b');
+}
+
+/// The text found is laid out whole in its own box: no line falls below a height it was held to.
+void uncut(WidgetTester t, Finder text) {
+  final para = t.renderObject<RenderParagraph>(find.descendant(of: text, matching: find.byType(RichText), matchRoot: true).first);
+  final tp = TextPainter(text: para.text, textDirection: para.textDirection, textScaler: para.textScaler, textAlign: para.textAlign)
+    ..layout(maxWidth: para.size.width);
+  addTearDown(tp.dispose);
+  expect(tp.height, lessThanOrEqualTo(para.size.height + .5), reason: '"${para.text.toPlainText()}" needs ${tp.height} but has ${para.size.height}');
 }
 
 void main() {
@@ -171,6 +182,38 @@ void main() {
         for (final label in [Strings.fullDateChoice, Strings.monthAndYear, Strings.yearOnly]) {
           wholeWords(t, find.text(label));
         }
+      });
+
+      testWidgets('the reading page: Delete this blessing whole inside its button, and still pressable (ES-2)', (t) async {
+        var asked = 0;
+        await show(
+            t,
+            ReadLayer(
+              palette: p,
+              blessing: surgery(),
+              placement: const OverheadPlacement(),
+              on: true,
+              onBack: () {},
+              onReview: () {},
+              onDelete: () async {
+                asked++;
+                return false;
+              },
+              share: FakeShare(),
+            ));
+        expect(t.takeException(), isNull);
+        final delete = find.byKey(const Key('read-delete'));
+        await t.ensureVisible(delete);
+        await t.pump();
+        inside(t, find.descendant(of: delete, matching: find.text(Strings.deleteBlessing)), delete);
+        uncut(t, find.descendant(of: delete, matching: find.text(Strings.deleteBlessing)));
+        expect(t.getSize(delete).height, greaterThanOrEqualTo(44));
+        await t.tap(delete);
+        for (var i = 0; i < 10; i++) {
+          await t.pump(const Duration(milliseconds: 100));
+        }
+        expect(t.getRect(find.byKey(const Key('delete-sheet'))).top, lessThan(852), reason: 'the question is up');
+        expect(asked, 0, reason: 'only asks; nothing is deleted until confirmed');
       });
 
       testWidgets('Unlock: its word whole inside its pill', (t) async {

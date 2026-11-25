@@ -672,8 +672,10 @@ class _QuietBtnState extends State<_QuietBtn> {
         onTap: widget.onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 200),
-          height: 44,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
+          // at least 44 high, and taller when the largest text wraps the label (Spanish's
+          // "Eliminar esta bendición" was cut to its first line)
+          constraints: const BoxConstraints(minHeight: 44),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           alignment: Alignment.centerLeft,
           decoration: BoxDecoration(color: widget.palette.ink.withValues(alpha: _down ? .07 : 0), borderRadius: BorderRadius.circular(22)),
           child: Text(widget.label, style: sans(15, 20, widget.color)),
