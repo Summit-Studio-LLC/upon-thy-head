@@ -4,6 +4,67 @@ Kept so nothing said in conversation is lost. Newest decisions first. Dates are 
 
 ## Decisions
 
+### 2026-11-25
+
+- **Each link is proven on its own, so turning the link service on is configuration, not a build (built from the coordinator's brief: the code-side items of "Before the link goes live").** Nothing is pushed or deployed. The live service is still off (503).
+  - **What was built:**
+    - **The service** (`8c095f3`, `2e48079`; `website/lib/links/proof.ts`, `service.ts`, `store.ts`, `app/api/b/`, `app/api/proof/challenge/`; contract in `website/PROTOCOL.md` §4–5):
+      - `POST /api/proof/challenge?for=create` hands out a five-minute challenge good for one link.
+      - The proof is bound to `POST /api/b`, the challenge and the SHA-256 of the locked bytes, so it cannot be moved to other bytes.
+      - `POST /api/b` takes JSON `{locked, proof}`:
+        - iPhone, first time: an App Attest attestation. The service answers with a signed 30-day key pass naming the key and its public key, kept nowhere.
+        - iPhone, after that: an App Attest assertion with that key.
+        - Android: a Play Integrity standard-request token for that link.
+      - The challenge is claimed once, by its hash only, after the proof verifies and before the copy is stored. A second use is `409 replay`.
+      - Refusals: no proof `403 proof`; a proof that does not verify `400 proof`, counted by reason; a bad or expired key pass `401 key`.
+      - The old way (octet-stream, optional `Blessing-Pass`, `POST /api/proof`) still works until `LINKS_REQUIRE_PROOF=1`, then is refused `403`. The live iOS 1.1 uses it.
+    - **Limits and the owner's endpoints** (`92f6666` and `8c095f3`):
+      - A refused newcomer no longer counts inside the limiter.
+      - `/api/status` and `/api/sweep` refuse every request when `CRON_SECRET` is unset, and compare the bearer in constant time.
+      - Challenge handouts and proof checks are limited separately.
+      - Calls to Google to decode a token are capped at 40 per network a day per instance.
+      - Development App Attest keys are refused on Vercel production.
+      - A spent challenge is kept one minute past its life, for clock skew.
+    - **The app** (`a69fb84`, `2f64830`; `lib/share/link_service.dart`, `lib/share/proof.dart`, `ios/Runner/Proof.swift`, `android/…/ProofChannel.kt`; adds `crypto`):
+      - iPhone: attests a key once, keeps the key id and key pass in the Keychain (this device only), then signs an assertion for each link.
+      - Android: asks Play for a token per link, only when the app was installed by the Play Store.
+      - The old pass is deleted on first launch.
+      - The 6-second limit still holds. A debug build pointed at this Mac, the simulator (no App Attest there), and an Android app not installed from Play all send no proof.
+    - **Checks:** `bd46d7d` lets `tool/link_acceptance.sh` and `tool/android_share.sh` be pointed at a built website copy and a shots folder.
+  - **Coordinator's choices (open to change):**
+    - Attest once and assert per link, rather than a new attested key per link: Apple advises against attesting for every request.
+    - While proof is not required, a phone whose proof fails (for example a rooted Android phone) still shares, without proof, after one retry. This follows the order decided on 2026-11-16 and 2026-11-18, and weakens nothing, since anyone may send without proof until `LINKS_REQUIRE_PROOF=1`.
+  - **Lane leads' choices (open to change):**
+    - The key pass lasts 30 days, to keep calls to Apple rare.
+    - The Play signing certificate is not pinned (the package and `PLAY_RECOGNIZED` are checked), so a change of Google's signing key needs no server change.
+    - The service also accepts an App Attest assertion signed over the nonce (ES256), not only the direct digest.
+    - At most one retry per link, whatever the refusal: at most two challenges, two proven posts and one post without proof.
+    - On iPhone a new key is kept only after a 201. If Apple says the key is gone, a new one is attested in the same call.
+  - **Proven:**
+    - **Over HTTP against a local production build of the website** (`website/tests/request-proof.http.ts`; rerun from `website/` with Node 24: `heavy node --experimental-strip-types tests/request-proof.http.ts`). It uses an App Attest attestation and assertion in Apple's formats (from a test root) and Play's `decodeIntegrityToken` answer from a local stand-in for Google.
+      - Accepted: an iPhone attestation (with key pass), an assertion with that pass, and Android.
+      - Refused: two uses of one challenge (one 201, then 409; Google not asked again); wrong app id and wrong package; an expired challenge; a changed byte in the attestation, the assertion or the locked bytes (400 proof); a changed key pass (401); no proof (403); old-way links with require-proof on (403).
+      - A link made with proof opened, and the existing protocol code decrypted it with the key from the `#`.
+      - With Vercel production simulated, the test root, the test key pass and the stand-in for Google had no effect.
+    - **Final gate:**
+      - website `pnpm test` 103 of 103, and `pnpm build` (with its type check) after `2e48079`; the website has no linter configured;
+      - `flutter analyze` clean, `flutter test` 892 of 892, and `test/link_proof_test.dart` 23 of 23 after `2f64830`;
+      - Android debug APK, iOS simulator build and iOS device build (unsigned) all build.
+      - Reviews: Claude Opus security review of the service and of `92f6666`; Claude Sonnet of the harness fix; Codex of the app, twice.
+    - **The existing link flows, against the local website at `8c095f3`.** Both phones took the way without proof, as they should: the build pointed at this Mac sends none, the simulator has no App Attest, and the emulator install is not from Play.
+      - Android emulator, `tool/android_share.sh --only 1,5,3`: 19 of 19.
+      - iPhone simulator, `tool/link_acceptance.sh` phases 1–2: links made, opened back with every field whether the app was closed, locked, in front or behind, stopped, 22 refusals as the contract says, no key leaked.
+  - **Not proven:**
+    - A real App Attest or a real Play Integrity token: the simulator has none, and Play answers only for a Play install.
+    - Apple's real root against a real attestation.
+    - The new challenges table on the real Neon database.
+    - The proof path in the app against a running service: it runs only for `https://uponthyhead.app`.
+    - The one-line SHA-256 in Swift and Kotlin (only real phones exercise it).
+  - **Known:**
+    - Google's Play Integrity library (1.4.0) can log the request hash on an internal error: a hash of the challenge and the locked bytes' digest, nothing of a blessing.
+    - A plain `xcodebuild -sdk iphoneos` build fails before Swift compiles, on an older mismatch (the generated plugin package says iOS 13, `liquid_glass_widgets` needs 15). Flutter's own device build is fine.
+  - **To turn the service on (configuration only):** see "Before the link goes live" below; the go-live steps are listed there.
+
 ### 2026-11-24
 
 - **iPhone and iPad 1.1 (build 16) is live on the App Store** since 2026-11-24 15:10 UTC, with the captioned pictures. Claude did not release it; the version was set to manual release, so it was released from App Store Connect by someone else (not yet confirmed who). The two checks that were to come before release (polish with the phone's own model on Noah's iPhone Air; the scripts that play speech aloud) had not been done.
@@ -458,8 +519,12 @@ Sources:
 
 *2026-11-17: the landing page went live at uponthyhead.app at Noah's request, as a coming-soon page, with the link service deliberately off (no storage, so it answers 503). Everything below still has to be done before storage is added. **Changed the same day by Noah: "we should be sharing the link on the live site."** So the link service goes on now, with `CRON_SECRET` set and a Firewall rate limit staged (300 requests a minute per address on `/api/b`), and **without** proof that a request comes from the real app (App Attest / Play Integrity), which is still to be built. Until then it is held by the service's own limits and daily budget. Noah then asked for Neon in place of Upstash ("We use neon with Vercel all the time"), so the copies are kept in Neon Postgres (`PostgresStore` in `website/lib/links/store.ts`), proved by the whole-life test against the real database. Coordinator's choices on the page, open to change: the button reads "Coming soon to iPhone and Android" and is not a link; the sharing words now say a link; the picture for "The words are written" shows two real mis-heard words ("pieces", "You're heavenly father").*
 
-- Add proof that a request to make a link comes from the real app (Apple's App Attest, Google's Play Integrity). Without it the service is open to anyone on the internet, held only by rate limits and a daily budget.
-- Add a Vercel Firewall rate-limit rule on `POST /api/b` and `GET /api/b/*`, and set `CRON_SECRET`.
+- Add proof that a request to make a link comes from the real app (Apple's App Attest, Google's Play Integrity). Without it the service is open to anyone on the internet, held only by rate limits and a daily budget. **Code built 2026-11-25** (see that entry): each link proven on its own. What is left is configuration and proof on real phones:
+  - Vercel: `LINKS_PASS_SECRET` (random, 32 characters or more), `CRON_SECRET`, and for warnings `RESEND_API_KEY`, `ALERT_TO`, `ALERT_FROM`; then the Neon integration for `DATABASE_URL`. For Android, `PLAY_INTEGRITY_PROJECT_NUMBER` and `PLAY_INTEGRITY_SERVICE_ACCOUNT`.
+  - Apple: App Attest on for the App ID `dev.summitstudio.uponThyHead` (Certificates, Identifiers & Profiles → Identifiers).
+  - Google: in Play Console, Play Integrity API → link a Cloud project; enable the API there; make a service account with a JSON key; check the decode quota.
+  - Then a release of the website and app builds containing `a69fb84` and `2f64830`. Only after both of those builds are in the stores, `LINKS_REQUIRE_PROOF=1`; `/api/status` then shows `proof.required`.
+- Add a Vercel Firewall rate-limit rule on `POST /api/b` and `GET /api/b/*`, and set `CRON_SECRET`. **Code side done 2026-11-25** (the owner's endpoints refuse every request without `CRON_SECRET`). Still to do: the Firewall rule, 300 requests per IP per 60 seconds, answering 429, on `POST /api/b` and `GET` paths starting `/api/b/`.
 - Accepted trade in the limiter (`website/lib/links/service.ts`): during a flood from very many addresses, someone opening or making a link for the first time may be told to wait. People already being counted are not affected, and a sender can always stop a link.
 - Test on a real iPhone that a link opened into the app arrives with its key (the part after `#`). The feature rests on it.
 - If someone took over the server they could change the receiver's page to read blessings opened in a browser from then on (not stored copies, not ones opened in the app). Noah has been told; no ruling yet.
