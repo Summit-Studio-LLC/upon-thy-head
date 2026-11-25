@@ -47,6 +47,17 @@ abstract final class BlessingLimits {
   static const source = 40;
 }
 
+/// [s] cut to at most [max] UTF-16 code units (what a reader counts), never inside a character
+/// made of two. What the editor lets be typed, and what a record carries of a title or name kept
+/// longer than that before the editor held it to the limit, so no reader refuses it.
+String fitLimit(String s, int max) {
+  if (s.length <= max) return s;
+  var end = max;
+  final c = s.codeUnitAt(end - 1);
+  if (c >= 0xd800 && c <= 0xdbff) end--;
+  return s.substring(0, end);
+}
+
 /// The record's fields, as a [Blessing] keeps them.
 class BlessingRecord {
   BlessingRecord({
@@ -78,11 +89,11 @@ class BlessingRecord {
   /// page shows what the sender's does.
   factory BlessingRecord.of(Blessing b) => BlessingRecord(
         id: b.id,
-        title: b.title,
+        title: fitLimit(b.title, BlessingLimits.title),
         utc: DateTime.fromMillisecondsSinceEpoch(b.utc.millisecondsSinceEpoch ~/ 60000 * 60000, isUtc: true),
         utcOffset: Duration(minutes: b.utcOffset.inMinutes),
-        from: b.from,
-        recipient: b.recipient,
+        from: fitLimit(b.from, BlessingLimits.name),
+        recipient: fitLimit(b.recipient, BlessingLimits.name),
         tags: [...b.tags],
         language: b.language,
         spoken: b.rawText,
@@ -104,13 +115,14 @@ class BlessingRecord {
   /// Where it was given, to a tenth of a degree; null in a file made before the place was carried.
   final Place? place;
 
-  /// The JSON object, keys in a fixed order (the same blessing always gives the same bytes).
-  Map<String, Object> toJson() => {
+  /// The JSON object, keys in a fixed order (the same blessing always gives the same bytes, but for
+  /// [_written]'s one case, which depends on [now]: the phone's clock when it is not given).
+  Map<String, Object> toJson({DateTime? now}) => {
         'format': blessingFormat,
         'version': version,
         'id': id,
         'title': title,
-        'given': _iso(utc),
+        'given': _iso(_written(now ?? DateTime.now())),
         'offset': utcOffset.inMinutes,
         'from': from,
         'for': recipient,
@@ -126,10 +138,20 @@ class BlessingRecord {
       };
 
   /// The file's bytes: UTF-8 JSON, indented so a person who opens it in a text editor can read it.
-  Uint8List toFileBytes() => Uint8List.fromList(utf8.encode('${const JsonEncoder.withIndent(' ').convert(toJson())}\n'));
+  Uint8List toFileBytes({DateTime? now}) => Uint8List.fromList(utf8.encode('${const JsonEncoder.withIndent(' ').convert(toJson(now: now))}\n'));
 
   /// The same without spaces (the link).
-  Uint8List toCompactBytes() => Uint8List.fromList(utf8.encode(jsonEncode(toJson())));
+  Uint8List toCompactBytes({DateTime? now}) => Uint8List.fromList(utf8.encode(jsonEncode(toJson(now: now))));
+
+  /// The minute written as `given`. A month or a year whose light still lies ahead ("November 2026"
+  /// entered on November 3: the 15th) is written as noon on its first day, so every reader, an
+  /// older app's too, takes it as within two days of now; a reader of this version puts the light
+  /// back on the 15th or July 2 ([_anchored]). Every other date is written as kept, as before.
+  DateTime _written(DateTime now) {
+    if (precision == DatePrecision.day || !utc.isAfter(now.toUtc())) return utc;
+    final local = utc.add(utcOffset);
+    return DateTime.utc(local.year, precision == DatePrecision.month ? local.month : 1, 1, 12).subtract(utcOffset);
+  }
 
   /// Whether [b] already says exactly this: what the reader sees and can restore. Ownership,
   /// draft, place and dates of the record itself do not count.
@@ -290,9 +312,11 @@ BlessingRecord _record(Map<String, Object?> j, DateTime now) {
   // a title left out or empty is the untitled blessing's ("Blessing"), as the app names one
   var title = _text(j, 'title', BlessingLimits.title).trim();
   if (title.isEmpty) title = Strings.untitled;
-  final given = _given(j['given'], now);
+  final raw = _given(j['given'], now);
   final offset = j['offset'];
   if (offset is! int || offset.abs() > 18 * 60) throw _Bad('offset');
+  final precision = _precision(j['precision']);
+  final given = _anchored(raw, Duration(minutes: offset), precision);
   final from = _text(j, 'from', BlessingLimits.name);
   final recipient = _text(j, 'for', BlessingLimits.name);
   final language = _text(j, 'language', BlessingLimits.language);
@@ -340,9 +364,19 @@ BlessingRecord _record(Map<String, Object?> j, DateTime now) {
     spoken: spoken,
     changes: changes,
     place: _place(j['place']),
-    precision: _precision(j['precision']),
+    precision: precision,
     entered: _entered(j['entered']),
   );
+}
+
+/// Where the light of a month or a year sits: noon on the 15th, or on July 2, at the record's own
+/// clock offset, as the sender's phone keeps it (data/given.dart). The record may hold another
+/// minute of that month or year (`_written`); the date shown is the same either way.
+DateTime _anchored(DateTime given, Duration offset, DatePrecision p) {
+  if (p == DatePrecision.day) return given;
+  final local = given.add(offset);
+  final at = p == DatePrecision.month ? DateTime.utc(local.year, local.month, 15, 12) : DateTime.utc(local.year, 7, 2, 12);
+  return at.subtract(offset);
 }
 
 /// The optional `precision`: "day" (or missing, as in every file before version 2), "month", "year".

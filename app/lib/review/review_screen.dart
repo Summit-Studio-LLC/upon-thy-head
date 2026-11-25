@@ -14,6 +14,7 @@ import '../polish/model.dart';
 import '../polish/polish.dart';
 import '../record/model_offer.dart';
 import '../record/session.dart';
+import '../share/blessing_file.dart' show BlessingLimits, fitLimit;
 import '../strings.dart';
 import '../theme.dart';
 import '../widgets/buttons.dart';
@@ -713,6 +714,8 @@ class ReviewLayerState extends State<ReviewLayer> with WidgetsBindingObserver {
                 maxScale: titleMaxScale,
                 action: TextInputAction.next,
                 onSubmitted: () => _fromFocus.requestFocus(),
+                // no longer than a shared copy can carry, so the file, link or ring is never refused
+                limit: BlessingLimits.title,
               ),
               const SizedBox(height: 18),
               _rule(p),
@@ -820,6 +823,7 @@ class ReviewLayerState extends State<ReviewLayer> with WidgetsBindingObserver {
     int? maxLines,
     int minLines = 1,
     double? maxScale,
+    int? limit,
   }) {
     final p = widget.palette;
     final dy = math.max(62.0, MediaQuery.viewPaddingOf(context).top) - 62;
@@ -835,6 +839,7 @@ class ReviewLayerState extends State<ReviewLayer> with WidgetsBindingObserver {
           textCapitalization: capitalization,
           textInputAction: action,
           onSubmitted: (_) => onSubmitted?.call(),
+          inputFormatters: limit == null ? null : [FitLimitFormatter(limit)],
           maxLines: maxLines,
           minLines: maxLines == null ? null : minLines,
           padding: EdgeInsets.zero,
@@ -899,6 +904,7 @@ class ReviewLayerState extends State<ReviewLayer> with WidgetsBindingObserver {
             action: TextInputAction.next,
             onSubmitted: next.requestFocus,
             maxLines: null,
+            limit: BlessingLimits.name,
           ),
         ),
       ),
@@ -1485,5 +1491,25 @@ class OwnershipChoice extends StatelessWidget {
         ]),
       ),
     ]);
+  }
+}
+
+/// Holds a field to [max] UTF-16 code units, as the blessing file's reader counts them (Flutter's
+/// own length limit counts whole characters, so 300 emoji would pass it at twice the length).
+class FitLimitFormatter extends TextInputFormatter {
+  FitLimitFormatter(this.max);
+  final int max;
+
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    if (newValue.text.length <= max) return newValue;
+    // still composing (a keyboard that builds a character from several keys): wait for the result
+    if (newValue.composing.isValid && !newValue.composing.isCollapsed) return newValue;
+    final text = fitLimit(newValue.text, max);
+    int at(int i) => i < 0 ? i : math.min(i, text.length);
+    return TextEditingValue(
+      text: text,
+      selection: newValue.selection.copyWith(baseOffset: at(newValue.selection.baseOffset), extentOffset: at(newValue.selection.extentOffset)),
+    );
   }
 }

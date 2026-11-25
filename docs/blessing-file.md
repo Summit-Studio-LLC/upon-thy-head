@@ -24,7 +24,7 @@ UTF-8 JSON, indented, one object, keys in this order:
 | `format` | string | always `"upon-thy-head/blessing"` |
 | `version` | integer | `1`, or `2` for a blessing entered from a written copy or one whose date is known only to the month or the year (below). A reader refuses a higher one than it knows as "made with a newer version" |
 | `id` | string | the blessing's id, `[A-Za-z0-9_-]`, at most 64 |
-| `title` | string | at most 300; missing or blank reads as the untitled blessing |
+| `title` | string | at most 300; missing or blank reads as the untitled blessing. The editor holds a title to 300 and a name to 200 (UTF-16 code units, as a reader counts), and the writer cuts one kept longer before that to the limit, never inside a character, so no record the app sends is refused (2026-11-25) |
 | `given` | string | the minute it was given, UTC: `"2026-03-03T16:40Z"` |
 | `offset` | integer | the giver's clock offset in minutes (−420), within ±18 h |
 | `from` | string | who gave it, at most 200, may be empty |
@@ -34,7 +34,7 @@ UTF-8 JSON, indented, one object, keys in this order:
 | `words` | string | the spoken words, exactly as spoken, at most 200,000 characters |
 | `place` | object, optional | where it was given, `{"lat": 40.8, "lon": -111.9}`, to a tenth of a degree as the app keeps it (about 11 km). Missing or null in a file made before 2026-11-16 |
 | `changes` | object[] | the polish changes, in order: `at` (character offset in `words`), `was`, `now`, `kind` (`filler`, `repeat`, `restart`, `grammar`, `punctuation`), `source`, `kept` (bool). At most 5,000 |
-| `precision` | string, optional (version 2) | how much of the date is known: `"day"` (the default when missing), `"month"` or `"year"`. `given` then holds noon local time on the 15th of the month, or on July 2 of the year: where the light sits. Shown as "August 1998" or "1998" |
+| `precision` | string, optional (version 2) | how much of the date is known: `"day"` (the default when missing), `"month"` or `"year"`. `given` then holds noon local time on the 15th of the month, or on July 2 of the year: where the light sits. Shown as "August 1998" or "1998". While that minute is still ahead (the current month before the 15th, the current year before July 2), the writer puts noon on the month's first day, or on January 1, so a reader that refuses a date more than two days ahead (every app, older ones too) takes it; a reader since 2026-11-25 puts the light back on the 15th or July 2 of the month or year `given` falls in, at its `offset` |
 | `entered` | bool, optional (version 2) | `true` when the words were typed or pasted from a written copy, not recorded. Shown as "Entered from a written copy, not recorded." The words are kept exactly as entered, and each line break starts a paragraph |
 
 Not carried: the audio, the first transcript, created/updated times, the
@@ -59,7 +59,9 @@ from N changes", and can open the changes screen and restore any change to the s
   `1`: the field is optional, and an older app ignores it.
 - No control characters anywhere except line breaks and tabs in `words`, `was`, `now`; no broken
   surrogate pairs.
-- `given` a real calendar minute between 1900 and two days from now.
+- `given` a real calendar minute between 1900 and two days from now. With `precision` `month` or
+  `year`, any minute of that month or year is taken and read as its 15th or July 2 at noon (above);
+  the range is checked on the minute as written.
 - Each change must stand on the words (`words.substring(at, at + was.length) == was`), in order, not
   overlapping, of a known kind. One bad change refuses the file: a half-right file is not shown.
 - Nothing in it is fetched, run, or turned into a link.

@@ -3,7 +3,10 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:upon_thy_head/data/blessing.dart';
 import 'package:upon_thy_head/data/samples.dart';
+import 'package:flutter/services.dart';
+import 'package:upon_thy_head/review/review_screen.dart' show FitLimitFormatter;
 import 'package:upon_thy_head/share/blessing_file.dart';
+import 'package:upon_thy_head/share/ring_file.dart';
 import 'package:upon_thy_head/share/share.dart';
 import 'package:upon_thy_head/sky/astro.dart';
 import 'package:upon_thy_head/strings.dart';
@@ -268,6 +271,70 @@ void main() {
     test('nothing in it is fetched or run: a link or script is only text', () {
       final r = ok(readMap({...good(), 'title': '<script>alert(1)</script> https://example.com', 'words': 'See https://example.com', 'changes': []}));
       expect(r.title, '<script>alert(1)</script> https://example.com');
+    });
+  });
+
+  // SHARE-8: what the app writes, its own reader always takes
+  group('the app never sends what it cannot read', () {
+    Blessing entry() => sampleBlessings().firstWhere((b) => b.id == 'surgery')..draft = false;
+    final nov3 = DateTime.utc(2026, 11, 3, 9);
+    BlessingRecord roundTrip(Blessing b, DateTime at) => ok(readBlessingObject(jsonDecode(utf8.decode(BlessingRecord.of(b).toFileBytes(now: at))), now: at));
+
+    test('November 2026, month only, sent and read on November 3: read, its light on the 15th as the sender has it', () {
+      final b = entry();
+      setGiven(b, DatePrecision.month, 2026, 11);
+      final j = jsonDecode(utf8.decode(BlessingRecord.of(b).toFileBytes(now: nov3))) as Map<String, Object?>;
+      // written as noon on the 1st, which every reader (an older app's too) takes
+      final written = DateTime.parse((j['given'] as String).replaceFirst('Z', ':00Z')).add(b.utcOffset);
+      expect((written.year, written.month, written.day, written.hour), (2026, 11, 1, 12));
+      final r = roundTrip(b, nov3);
+      expect(r.precision, DatePrecision.month);
+      expect(r.utc, b.utc);
+      expect(r.sameAs(b), isTrue);
+      // and, the same blessing sent after the 15th, as before
+      expect(jsonDecode(utf8.decode(BlessingRecord.of(b).toFileBytes(now: DateTime.utc(2026, 11, 20))))['given'], isNot(j['given']));
+      expect(roundTrip(b, DateTime.utc(2026, 11, 20)).utc, b.utc);
+    });
+
+    test('2026, year only, sent in March: read, its light on July 2', () {
+      final b = entry();
+      setGiven(b, DatePrecision.year, 2026);
+      final r = roundTrip(b, DateTime.utc(2026, 3, 10, 9));
+      expect(r.precision, DatePrecision.year);
+      expect(r.utc, b.utc);
+    });
+
+    test('a month or year already past, and every day-dated blessing, are written exactly as before', () {
+      final b = entry();
+      setGiven(b, DatePrecision.month, 2026, 8);
+      expect(jsonDecode(utf8.decode(BlessingRecord.of(b).toFileBytes(now: nov3)))['given'], jsonOf(BlessingRecord.of(b))['given']);
+      expect(BlessingRecord.of(surgery).toFileBytes(now: nov3), BlessingRecord.of(surgery).toFileBytes());
+    });
+
+    test('a 301-character title, and names past 200: carried to the limit, never refused', () {
+      final b = entry()
+        ..title = 'a' * 301
+        ..from = 'D' * 201
+        ..recipient = '🙏' * 150;
+      final r = roundTrip(b, nov3);
+      expect(r.title, 'a' * 300);
+      expect(r.from, 'D' * 200);
+      expect(r.recipient, '🙏' * 100, reason: 'never half of a character made of two');
+      expect(r.sameAs(b), isTrue);
+      // the same in a link's record and a ring
+      final ring = readShared(RingBundle.of([b..personId = 'emma'], keptBy: 'Dad').toCompactBytes());
+      expect(ring, isA<SharedRing>());
+      expect((ring as SharedRing).ring.records.single.title, 'a' * 300);
+    });
+
+    test('the editor holds a title or name to what a reader takes', () {
+      final f = FitLimitFormatter(BlessingLimits.title);
+      final typed = f.formatEditUpdate(TextEditingValue.empty, TextEditingValue(text: 'b' * 301, selection: const TextSelection.collapsed(offset: 301)));
+      expect(typed.text, 'b' * 300);
+      expect(typed.selection, const TextSelection.collapsed(offset: 300));
+      final emoji = f.formatEditUpdate(TextEditingValue.empty, TextEditingValue(text: '🙏' * 151));
+      expect(emoji.text, '🙏' * 150);
+      expect(f.formatEditUpdate(TextEditingValue.empty, const TextEditingValue(text: 'short')).text, 'short');
     });
   });
 }
