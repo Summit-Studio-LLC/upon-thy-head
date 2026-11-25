@@ -205,6 +205,25 @@ void main() {
       }
     });
 
+    test('a word moved from where it was left out is refused', () {
+      const s = 'I bless you with peace, light, joy, sight and comfort in the years ahead.';
+      final r = applied(s, check(s, 'I bless you with light, peace, sight, joy and comfort in the years ahead.'));
+      expect(r, isNot(contains('sight, joy, sight')));
+      expectOnlyAllowed(s, r);
+    });
+
+    test('more number forms are numbers, and punctuation inside a number stays', () {
+      for (final (s, m, lang) in [
+        ('You will learn three fifteenths of it this year.', 'You will learn three sixteenths of it this year.', 'en'),
+        ('Recibirás un doceavo de la herencia este año.', 'Recibirás un onceavo de la herencia este año.', 'es'),
+        ('Your house stands at ١٢٣ on the long road home.', 'Your house stands at ١٢٤ on the long road home.', 'en'),
+        ('Chapter II tells of your faith in the years ahead.', 'Chapter III tells of your faith in the years ahead.', 'en'),
+        ('Your strength will grow 3.5 percent each year ahead.', 'Your strength will grow 3–5 percent each year ahead.', 'en'),
+      ]) {
+        expect(applied(s, check(s, m, lang: lang)), s, reason: m);
+      }
+    });
+
     test('a phrase for a phrase', () {
       const s = 'and I say these things in the name of Jesus Christ amen';
       final r = applied(s, check(s, 'And I say these words in the holy name of Jesus Christ. Amen.'));

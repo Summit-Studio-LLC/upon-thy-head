@@ -47,6 +47,9 @@ class ModelCheck {
     // "your" and "you're" mended both ways round in one piece is two mends.
     final replaced = <String>{};
     for (final o in ops) {
+      // a spoken word the answer leaves out may be the one it moved ("sight" taken from the end and
+      // put in for "light")
+      if (o.kind == _Op.removed && o.i >= 0 && o.i < a.length) replaced.add(_fold(a[o.i].text));
       if (o.kind != _Op.swap) continue;
       final from = _fold(a[o.i].text), to = _fold(b[o.j].text);
       if (from == to || homophones[lang]!.any((set) => set.contains(from) && set.contains(to))) continue;
@@ -89,6 +92,8 @@ class ModelCheck {
     final gap = List<String?>.filled(a.length + 1, null); // gap[i + 1]: after word i
     for (var i = -1; i < a.length; i++) {
       if (i >= 0 && rough[i] || i + 1 < a.length && rough[i + 1]) continue;
+      // between two numbers punctuation is part of the number: "3.5" is not "3–5"
+      if (i >= 0 && i + 1 < a.length && isNumber(a[i].text) && isNumber(a[i + 1].text)) continue;
       final was = spokenGap(i);
       final now = suggestedGap(i);
       if (now == null) continue;
@@ -262,7 +267,11 @@ class ModelCheck {
   /// "fifteenth" to "sixteenth" passes as one misheard word.
   static bool isNumber(String word) {
     final w = _fold(word);
-    return RegExp(r'\d').hasMatch(w) || numberWords.contains(w) || _ordinal(w);
+    // digits of any script ("١٢٣"), and Roman numerals of two letters or more ("II"; "I" is the word)
+    return RegExp(r'\p{Nd}', unicode: true).hasMatch(w) ||
+        RegExp(r'^[IVXLCDM]{2,}$').hasMatch(word) ||
+        numberWords.contains(w) ||
+        _ordinal(w);
   }
 
   /// [w] is already folded. "teenth" words are the teen number plus th
@@ -275,6 +284,12 @@ class ModelCheck {
     if (w.endsWith('ies') && w.length > 3 && numberWords.contains('${w.substring(0, w.length - 3)}y')) return true;
     if (w.endsWith('es') && w.length > 2 && numberWords.contains(w.substring(0, w.length - 2))) return true;
     if (w.endsWith('s') && w.length > 1 && numberWords.contains(w.substring(0, w.length - 1))) return true;
+    // ordinals and fractions in the plural ("fifteenths"), Spanish fractions ("doceavo", a number +
+    // avo) and ordinals ("trillonesimo", a number + esimo)
+    if (w.endsWith('s') && w.length > 1 && _ordinal(w.substring(0, w.length - 1))) return true;
+    for (final end in ['avo', 'ava', 'esimo', 'esima']) {
+      if (w.endsWith(end) && w.length > end.length && numberWords.contains(w.substring(0, w.length - end.length))) return true;
+    }
     return false;
   }
 
@@ -445,7 +460,7 @@ class ModelCheck {
     'veintisiete', 'veintiocho', 'veintinueve', 'doscientos', 'doscientas', 'trescientos', 'trescientas', //
     'cuatrocientos', 'cuatrocientas', 'quinientos', 'quinientas', 'seiscientos', 'seiscientas', //
     'setecientos', 'setecientas', 'ochocientos', 'ochocientas', 'novecientos', 'novecientas', //
-    'billion', 'trillion', 'billon', 'billones', 'dozen', 'docena',
+    'billion', 'trillion', 'billon', 'billones', 'trillon', 'trillones', 'dozen', 'docena',
   };
 }
 
