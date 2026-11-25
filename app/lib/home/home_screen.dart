@@ -425,12 +425,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (now == _wasLocked) return setState(() {});
     _wasLocked = now;
     now ? _hideBlessings() : _showBlessings();
-    final parked = _sharedParked;
-    if (!now && parked != null) {
-      _sharedParked = null;
-      _engine.setView(parked == Onboard.sharedPreview ? SkyView.dim : SkyView.welcome);
-      _go(parked);
-    }
+    if (!now) _resumeShared();
     final pending = _afterUnlock;
     if (!now && pending != null) {
       _afterUnlock = null;
@@ -505,6 +500,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _showNow();
     }
     setState(() {});
+  }
+
+  /// The first run's look at a blessing sent here, put away by the lock: back once unlocked, on home
+  /// with nothing over it (a recording begun while locked comes first; build asks again after it).
+  /// Gone if it was kept or not kept meanwhile.
+  void _resumeShared() {
+    final parked = _sharedParked;
+    if (parked == null || _locked || !mounted) return;
+    if (_shared == null) {
+      _sharedParked = null;
+      return;
+    }
+    if (_stage != Stage.home || _onboard != Onboard.none) return;
+    _sharedParked = null;
+    _engine.setView(parked == Onboard.sharedPreview ? SkyView.dim : SkyView.welcome);
+    _go(parked);
   }
 
   /// Ask the phone to unlock: automatically once as the locked sky appears, and from "Unlock".
@@ -643,10 +654,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         state = t.later ? WordsState.later : t.unavailable ? WordsState.unavailable : WordsState.done;
         if (state == WordsState.done) words = t.text;
       } catch (e) {
-        debugPrint('words: ${stored.id}: ${quiet(e)}');
+        debugPrint(kDebugMode ? 'words: ${stored.id}: ${quiet(e)}' : 'words: ${quiet(e)}');
       }
       // (false: deleted while the words were being written)
-      if (await _takeWords(stored.id, words, _statusOf(state))) debugPrint('words: wrote ${stored.id} (${_statusOf(state).code})');
+      if (await _takeWords(stored.id, words, _statusOf(state))) debugPrint(kDebugMode ? 'words: wrote ${stored.id} (${_statusOf(state).code})' : 'words: wrote (${_statusOf(state).code})');
       if (!mounted) return;
       setState(() => _writing[stored.id] = state);
     }
@@ -719,7 +730,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     } on StateError {
       return false;
     } catch (e) {
-      debugPrint('words: could not keep them for $id: ${quiet(e)}');
+      debugPrint(kDebugMode ? 'words: could not keep them for $id: ${quiet(e)}' : 'words: could not keep them: ${quiet(e)}');
       return false;
     }
     return true;
@@ -749,16 +760,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       try {
         t = await _transcriber.transcribe(path, SpeechLanguage.fromCode(stored.language));
       } catch (e) {
-        return debugPrint('words: again ${stored.id}: ${quiet(e)}');
+        return debugPrint(kDebugMode ? 'words: again ${stored.id}: ${quiet(e)}' : 'words: again: ${quiet(e)}');
       }
       if (t.unavailable || t.later) {
         if (t.unavailable) await _cannotWrite(stored.id);
-        return debugPrint('words: ${stored.id} still cannot be written here');
+        return debugPrint(kDebugMode ? 'words: ${stored.id} still cannot be written here' : 'words: still cannot be written here');
       }
       // typed in meanwhile: the person's words stand (_takeWords keeps them)
       final typed = _liveOf(stored).rawText.trim().isNotEmpty;
       if (!await _takeWords(stored.id, t.text, WordsStatus.written)) return; // deleted meanwhile
-      debugPrint('words: wrote ${stored.id} on trying again');
+      debugPrint(kDebugMode ? 'words: wrote ${stored.id} on trying again' : 'words: wrote on trying again');
       if (!mounted) return;
       final reviewing = _reviewing?.id == stored.id && _stage == Stage.review;
       setState(() => _writing[stored.id] = WordsState.done);
@@ -798,7 +809,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         if (able && mounted) setState(() => _writing.remove(stored.id));
         // the iPhone has no download to wait for: an error is the answer, for one finished meanwhile
         if (!Phone.android) await _cannotWrite(stored.id, WordsStatus.failed);
-        return debugPrint('words: later ${stored.id}: ${quiet(e)}');
+        return debugPrint(kDebugMode ? 'words: later ${stored.id}: ${quiet(e)}' : 'words: later: ${quiet(e)}');
       }
       if (t.later || t.unavailable) {
         if (able && mounted) setState(() => _writing.remove(stored.id));
@@ -809,7 +820,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       // its review already finished, the recording goes now, as it would have at Done (_takeWords)
       final typed = _liveOf(stored).rawText.trim().isNotEmpty;
       if (!await _takeWords(stored.id, t.text, WordsStatus.written)) return; // deleted meanwhile
-      debugPrint('words: wrote ${stored.id} from its kept recording (typed: $typed)');
+      debugPrint(kDebugMode ? 'words: wrote ${stored.id} from its kept recording (typed: $typed)' : 'words: wrote from its kept recording (typed: $typed)');
       if (!mounted) return;
       final reviewing = _reviewing?.id == stored.id && _stage == Stage.review;
       setState(() => _writing[stored.id] = WordsState.done);
@@ -1305,7 +1316,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ..draft = wasDraft
         ..wordsStatus = status;
       if (name.isNotEmpty) b.audio = name;
-      debugPrint('review: could not finish ${b.id}: ${quiet(e)}');
+      debugPrint(kDebugMode ? 'review: could not finish ${b.id}: ${quiet(e)}' : 'review: could not finish: ${quiet(e)}');
     }
     if (saved && name.isNotEmpty) {
       for (final c in _copiesOf(b.id)) {
@@ -1401,7 +1412,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       // only an entry empty as it is saved: a copy read before anything was typed is never the
       // reason its words are deleted
       final saved = await _store.get(b.id);
-      if (saved != null && isEmptyEntry(saved)) await _store.delete(b.id);
+      if (saved != null && isEmptyEntry(saved)) {
+        await _store.delete(b.id);
+        // nor waiting to be passed along (the badge counts that list)
+        _passing = _passing.where((x) => x.id != b.id).toList();
+      }
     } catch (_) {}
     await _reloadFamily();
     if (mounted) setState(() {});
@@ -2101,6 +2116,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       a = ArrivalUnreadable(quiet(e));
     }
     if (!mounted) return;
+    if (_locked) {
+      // locked while it was read: the lock first, then this again, the file still waiting
+      _afterUnlock = FirstRunStart.shared;
+      return _go(Onboard.none);
+    }
     if (a is! ArrivalNew) {
       // nothing to read here: the usual first run, and the file's own sheet after it
       return _startOpening(shared: false);
@@ -2128,17 +2148,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         await _asker.askBiometrics(Strings.faceIdKeepReason);
       }
     } catch (e) {
-      debugPrint('first run: $e');
+      debugPrint('first run: ${quiet(e)}');
     }
     try {
       await _store.create(b);
     } catch (e) {
       debugPrint('first run: could not keep the shared blessing: ${quiet(e)}');
+      // not kept: it stays to be kept or not, rather than lost
+      if (mounted) setState(() => _sharedBusy = false);
+      return;
     }
     await _lock.recheck();
     await _settings?.setFirstRun(FirstRun.rest);
     if (!mounted) return;
     _shared = null;
+    _sharedParked = null;
     _sharedBusy = false;
     _line = const [];
     _engine.lineFor = 0;
@@ -2150,6 +2174,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<void> _notNowShared() async {
     if (_sharedBusy) return;
     _shared = null;
+    _sharedParked = null;
     await _finishFirstRun(state: FirstRun.rest);
   }
 
@@ -2560,6 +2585,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    if (_sharedParked != null && !_locked && _stage == Stage.home) WidgetsBinding.instance.addPostFrameCallback((_) => _resumeShared());
     final p = widget.palette;
     final mq = MediaQuery.of(context);
     final top = math.max(62.0, mq.viewPadding.top);

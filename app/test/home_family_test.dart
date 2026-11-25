@@ -205,6 +205,21 @@ void main() {
     h.dispose();
   });
 
+  testWidgets('HOME-6: a blank entry passed along and left is not counted once it is gone', (t) async {
+    final f = folder(t);
+    await pumpHome(t, f, lock: AppLock(api: NoLockApi(), startUnlocked: true));
+    await tap(t, 'new');
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 500)));
+    await settle(t);
+    await tap(t, 'enter-past');
+    await tap(t, 'review-passing');
+    await settle(t, frames: 60);
+    await tap(t, 'review-back');
+    await settle(t, frames: 60);
+    expect(await t.runAsync(() => f.store.list(ownership: Ownership.passingOn)), isEmpty, reason: 'the blank entry was kept');
+    expect(badge(t), '', reason: 'the badge counts a blank entry that is gone');
+  });
+
   testWidgets('HOME-9: given to Emma with For empty, then to James: For follows, James', (t) async {
     final h = t.ensureSemantics();
     final f = folder(t);
