@@ -41,6 +41,7 @@ const _table = <(String, String, String, List<ChangeKind>)>[
   ('es', 'Eh, te bendigo con paz.', 'Te bendigo con paz.', [ChangeKind.filler]),
   ('es', 'Te bendigo em con paz.', 'Te bendigo con paz.', [ChangeKind.filler]),
   ('es', 'Y, este, te bendigo.', 'Y, te bendigo.', [ChangeKind.filler]),
+  ('es', 'Te bendigo, este, con paz.', 'Te bendigo, con paz.', [ChangeKind.filler]),
   ('es', 'Te bendigo, o sea, con paz.', 'Te bendigo, con paz.', [ChangeKind.filler]),
   ('es', 'Y, pues, te bendigo.', 'Y, te bendigo.', [ChangeKind.filler]),
   ('es', 'Las manos de de los médicos.', 'Las manos de los médicos.', [ChangeKind.repeat]),
@@ -74,6 +75,8 @@ const _untouched = <(String, String)>[
   ('en', 'Ah, my daughter, the Lord knows you.'), // "ah" can be meant (Noah, 2026-11-15)
   ('es', 'Este día es especial.'),
   ('es', 'Te bendigo en este día, este día de paz.'),
+  ('es', 'Que encuentres paz en el norte, este, sur y oeste.'), // "este" is east, beside other directions
+  ('es', 'Paz en el nórte, este, sur.'), // the same, with an accent on the neighbour
   ('es', 'O sea que te bendigo.'),
   ('es', 'Pues te bendigo con paz.'),
   ('es', 'Santo, santo, santo.'),

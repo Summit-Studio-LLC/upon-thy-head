@@ -85,7 +85,8 @@ class PolishRules implements ChangeSource {
   }
 
   /// "este", "you know" and the like, only when they stand alone between two commas:
-  /// "y, este, te bendigo" → "y, te bendigo". The comma before them stays.
+  /// "y, este, te bendigo" → "y, te bendigo". The comma before them stays. "este" beside another
+  /// compass direction is east ("norte, este, sur") and is left alone.
   (Change, int)? _betweenCommas(String s, List<_Tok> t, int i, String lang) {
     if (i == 0) return null;
     for (final phrase in fillersBetweenCommas[lang]!) {
@@ -99,9 +100,29 @@ class PolishRules implements ChangeSource {
       if (!match) continue;
       final before = s.substring(t[i - 1].end, t[i].start), after = s.substring(t[k].end, t[k + 1].start);
       if (!RegExp(r'^,\s+$').hasMatch(before) || !RegExp(r'^,\s+$').hasMatch(after)) continue;
+      // East, not a pause, when the word on either side of the commas is another direction.
+      if (phrase == 'este' && _eastBeside(t[i - 1].text, t[k + 1].text)) continue;
       return (Change(start: t[i].start, was: s.substring(t[i].start, t[k + 1].start), now: '', kind: ChangeKind.filler), k + 1);
     }
     return null;
+  }
+
+  /// True when [before] or [after] (the words either side of a between-commas "este") is another
+  /// compass direction. Accents and capitals do not count: "nórte" is "norte".
+  static bool _eastBeside(String before, String after) =>
+      otherCompassDirections.contains(_fold(before)) || otherCompassDirections.contains(_fold(after));
+
+  /// Lower case, accents dropped, so a direction compares as the same word either way it is written.
+  static String _fold(String s) {
+    const from = 'áàâäãéèêëíìîïóòôöõúùûüñ';
+    const to = 'aaaaaeeeeiiiiooooouuuun';
+    final out = StringBuffer();
+    for (final r in s.toLowerCase().runes) {
+      final c = String.fromCharCode(r);
+      final i = from.indexOf(c);
+      out.write(i < 0 ? c : to[i]);
+    }
+    return out.toString();
   }
 
   /// A short function word said twice or more ("with with", "I, I", "de de") said once.

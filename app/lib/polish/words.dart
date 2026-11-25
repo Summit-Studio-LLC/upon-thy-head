@@ -29,17 +29,34 @@ const Map<String, Set<String>> fillers = {
 
 /// Words and phrases that are filler only sometimes ("este día" means "this day"; "you know the
 /// Lord" means what it says). Removed only when they stand alone between two commas, as in
-/// "y, este, te bendigo", and never otherwise.
+/// "y, este, te bendigo", and never otherwise. "este" beside another compass direction is east
+/// and is kept (otherCompassDirections, rules.dart).
 const Map<String, Set<String>> fillersBetweenCommas = {
   'en': {
     'you know', // "I bless you, you know, with peace"
     'like', // "and, like, the hands"
   },
   'es': {
-    'este', // "y, este, te bendigo"; never "este día"
+    'este', // "y, este, te bendigo"; never "este día"; never east beside another direction
     'o sea', // "o sea" as a pause ("that is"), only between commas
     'pues', // "pues" as a pause ("well"), only between commas
   },
+};
+
+/// Compass directions other than "este". The rules compare these with capitals and accents folded
+/// off. "este" between commas is a pause, unless the word before the first comma or after the
+/// second is one of these: then it is east, in a list of directions, and it stays.
+const Set<String> otherCompassDirections = {
+  'norte',
+  'sur',
+  'oeste',
+  'noreste',
+  'sureste',
+  'noroeste',
+  'suroeste',
+  'nordeste',
+  'sudeste',
+  'sudoeste',
 };
 
 /// Short function words that, said twice or more in a row, are a stumble: "with with peace",
