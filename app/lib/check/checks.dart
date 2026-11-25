@@ -72,35 +72,33 @@ abstract class CheckHost {
   bool get open;
 }
 
-/// True while check 5 or 6 holds the real recorder, or check 5 the player, so a closed page (or
-/// a check that ran past its limit) can stop them at once.
-bool _checkRecording = false, _checkPlaying = false;
+/// The check's turn (its [CheckHost]) that holds the real recorder (checks 5 and 6), and the one
+/// that holds the player (check 5), so a closed page or a check that ran past its limit can stop
+/// them at once, and only its own: never a later page's.
+CheckHost? _recorderTurn, _playerTurn;
 
-/// The phone-check page is closing, or a check lost its turn. A recording or playback a check
-/// started is stopped now, while the page is still on top and before the person can start a
-/// blessing: left running, the microphone would go on with nothing on screen, and the player would
-/// hold the audio session a blessing records through.
-Future<void> releaseCheckAudio() async {
-  if (_checkRecording) {
-    _checkRecording = false;
+/// [turn] has ended: its page is closing, or the check finished or ran past its limit. A recording
+/// or playback that turn started is stopped now, while the page is still on top and before the
+/// person can start a blessing: left running, the microphone would go on with nothing on screen,
+/// and the player would hold the audio session a blessing records through.
+Future<void> releaseCheckAudio(CheckHost? turn) async {
+  if (turn == null) return;
+  if (identical(_recorderTurn, turn)) {
+    _recorderTurn = null;
     await NativeSpeech.instance.cancel();
   }
-  if (_checkPlaying) {
-    _checkPlaying = false;
+  if (identical(_playerTurn, turn)) {
+    _playerTurn = null;
     await _player.invokeMethod<void>('unload');
   }
 }
 
-/// [rec.start], with the recorder marked as the check's from before the call, so a release that
-/// comes while it is starting is sent after it.
-Future<void> _startOwned(NativeSpeech rec, String path) async {
-  _checkRecording = true;
-  try {
-    await rec.start(path);
-  } catch (_) {
-    _checkRecording = false;
-    rethrow;
-  }
+/// [rec.start], with the recorder marked as this turn's from before the call, so a release that
+/// comes while it is starting is sent after it. A start that fails stays marked: it may have left
+/// the recorder half set up, and the release cancels that too.
+Future<void> _startOwned(CheckHost host, NativeSpeech rec, String path) async {
+  _recorderTurn = host;
+  await rec.start(path);
 }
 
 class PhoneCheckItem {
@@ -412,14 +410,14 @@ Future<CheckOutcome> _microphone(CheckHost host) async {
   // The waits above may have outlived the page. start() cancels whatever is recording now.
   if (!host.open) return CheckOutcome(['The phone check closed before this could record.']);
   final rec = NativeSpeech.instance;
-  await _startOwned(rec, path);
+  await _startOwned(host, rec, path);
   await Future<void>.delayed(const Duration(seconds: 5));
   if (!host.open) {
     // The page cancelled this recording as it closed or took the turn away (releaseCheckAudio); stop() now would end
     // whatever is recording since, which may be a blessing.
     return CheckOutcome(['The phone check closed while this was still recording, so the recording was stopped.']);
   }
-  _checkRecording = false;
+  _recorderTurn = null;
   final out = await rec.stop();
   if (!host.open) return CheckOutcome(['The phone check closed before the recording was played back.']);
   final m = (await _check.invokeMethod<Map<Object?, Object?>>('inspect', {'path': out}))!;
@@ -433,7 +431,8 @@ Future<CheckOutcome> _microphone(CheckHost host) async {
   ];
   // the player switches the audio session a blessing records through: each step only while this
   // check still has its turn
-  _checkPlaying = true;
+  if (!host.open) return CheckOutcome([...lines, 'The phone check closed before it was played back.']);
+  _playerTurn = host;
   try {
     final secs = (await _player.invokeMethod<num>('load', {'path': out}))!.toDouble();
     if (!host.open) return CheckOutcome([...lines, 'The phone check closed before it was played back.']);
@@ -447,8 +446,8 @@ Future<CheckOutcome> _microphone(CheckHost host) async {
     }
   } finally {
     // released already (and maybe a blessing's audio since) if the check lost its turn
-    if (_checkPlaying) {
-      _checkPlaying = false;
+    if (identical(_playerTurn, host)) {
+      _playerTurn = null;
       await _player.invokeMethod<void>('unload');
     }
   }
@@ -465,7 +464,7 @@ Future<CheckOutcome> _cutOff(CheckHost host) async {
   if (!host.open) return CheckOutcome(['The phone check closed before this could record.']);
   final rec = NativeSpeech.instance;
   final watch = Stopwatch()..start();
-  await _startOwned(rec, path);
+  await _startOwned(host, rec, path);
   try {
     await Future<void>.delayed(const Duration(seconds: 10));
     if (!host.open) {
@@ -489,8 +488,8 @@ Future<CheckOutcome> _cutOff(CheckHost host) async {
     // Only cancel a recording this check still owns. After the page closes, cancel()
     // would delete the parts of a blessing that started in the meantime.
     // The page cancelled it already if it closed or took the turn away (releaseCheckAudio).
-    if (host.open && _checkRecording) {
-      _checkRecording = false;
+    if (identical(_recorderTurn, host)) {
+      _recorderTurn = null;
       await rec.cancel();
     }
   }

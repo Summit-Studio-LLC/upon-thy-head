@@ -179,15 +179,10 @@ void main() {
     expect(gate.isCompleted, isFalse);
 
     await tester.tap(find.byKey(const Key('check-back')));
-    for (var i = 0; i < 10 && find.byType(PhoneCheckPage).evaluate().isNotEmpty; i++) {
-      await tester.pump(const Duration(milliseconds: 100));
-    }
-    if (find.byType(PhoneCheckPage).evaluate().isNotEmpty) {
-      // The back button asks the navigator to pop. If that route is still up, drop the tree:
-      // that is the same State.dispose the pop ends in.
-      await tester.pumpWidget(const SizedBox.shrink());
-    }
-    expect(find.byType(PhoneCheckPage), findsNothing, reason: 'the page was popped');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    // mid-slide: popped, but not yet disposed; the page must already count as closed
+    expect(find.byType(PhoneCheckPage), findsOneWidget, reason: 'still sliding away');
 
     closed = true;
     await NativeSpeech.instance.start(_realBlessing);
@@ -338,8 +333,11 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
     expect(calls, ['start phone-check-cutoff.m4a'], reason: 'the cut-off check is recording');
     // the page closes (what PhoneCheckPageState.dispose does), then a blessing starts
+    // another page's turn ending (an older page closing) must not cancel this one
+    await releaseCheckAudio(_Host());
+    expect(calls, ['start phone-check-cutoff.m4a'], reason: 'only the turn that started it may cancel it');
     host.isOpen = false;
-    await releaseCheckAudio();
+    await releaseCheckAudio(host);
     await NativeSpeech.instance.start(_realBlessing);
     await tester.pump(const Duration(seconds: 20));
     final outcome = await run;

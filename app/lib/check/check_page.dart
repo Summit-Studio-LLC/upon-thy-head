@@ -84,9 +84,10 @@ class PhoneCheckPageState extends State<PhoneCheckPage> implements CheckHost {
   void _close() {
     if (!_open) return;
     _open = false;
+    final turn = _turn;
     _turn = null;
     // a check may be recording or playing right now; stop it before the person can start a blessing
-    unawaited(releaseCheckAudio());
+    unawaited(releaseCheckAudio(turn));
   }
 
   @override
@@ -173,7 +174,7 @@ class PhoneCheckPageState extends State<PhoneCheckPage> implements CheckHost {
         if (identical(_turn, turn)) _turn = null;
         // a check that ran past its limit may still be recording or playing; the page is still on
         // top, so no blessing can be using them yet
-        unawaited(releaseCheckAudio());
+        unawaited(releaseCheckAudio(turn));
       }
       r.took = watch.elapsed;
       _set(() {});
@@ -234,6 +235,8 @@ class PhoneCheckPageState extends State<PhoneCheckPage> implements CheckHost {
     }
     try {
       final f = File(p.join((await getApplicationDocumentsDirectory()).path, 'phone-check.txt'));
+      // closed while that was asked: a newer page may be writing its own report
+      if (!_open) return;
       await f.writeAsString('$report\n');
     } catch (e) {
       debugPrint('phone check: could not save the report: $e');
