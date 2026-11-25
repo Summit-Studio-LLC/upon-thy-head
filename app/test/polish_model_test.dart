@@ -172,6 +172,14 @@ void main() {
       expect(wordsOf(r), wordsOf(s));
     });
 
+    test('two spoken words swapped with each other', () {
+      // "light" and "sight" are one letter apart, so each looks like a mishearing
+      // on its own. Swapping them is reordering, and neither change may be kept.
+      const s = 'I bless you with light and sight in the years ahead.';
+      final r = applied(s, check(s, 'I bless you with sight and light in the years ahead.'));
+      expect(r, s);
+    });
+
     test('a phrase for a phrase', () {
       const s = 'and I say these things in the name of Jesus Christ amen';
       final r = applied(s, check(s, 'And I say these words in the holy name of Jesus Christ. Amen.'));
@@ -184,6 +192,14 @@ void main() {
       expect(check(s, 'You will serve for three years in a far land.').where((c) => c.now.contains('three')), isEmpty);
       expect(check('you are 12 years old', 'You are 13 years old.').where((c) => c.now.contains('13')), isEmpty);
       expect(check('I bless you to go to the temple', 'I bless you to go two the temple.').where((c) => c.now.contains('two')), isEmpty);
+    });
+
+    test('an ordinal past tenth', () {
+      // "fifteenth" and "sixteenth" are close in spelling. The number guard used
+      // to stop at "tenth", so this passed as a one-word mend.
+      const s = 'On your fifteenth birthday you will know.';
+      final r = applied(s, check(s, 'On your sixteenth birthday you will know.'));
+      expect(r, s);
     });
 
     test('a name changed that the details do not hold', () {

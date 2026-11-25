@@ -39,6 +39,15 @@ class ModelCheck {
     final rough = List<bool>.filled(a.length, false);
     // for each spoken word, the matching word in the suggestion (or -1)
     final pair = List<int>.filled(a.length, -1);
+    // Spoken words this answer replaces. A new word that is one of them was
+    // moved, not misheard: "light" and "sight" swapped is two such moves, and
+    // each one looks like a single mishearing when judged on its own.
+    final replaced = <String>{};
+    for (final o in ops) {
+      if (o.kind != _Op.swap) continue;
+      final from = _fold(a[o.i].text), to = _fold(b[o.j].text);
+      if (from != to) replaced.add(from);
+    }
     for (var k = 0; k < ops.length; k++) {
       final o = ops[k];
       switch (o.kind) {
@@ -48,7 +57,9 @@ class ModelCheck {
         case _Op.swap:
           pair[o.i] = o.j;
           final before = o.i == 0 ? null : spoken.substring(a[o.i - 1].end, a[o.i].start);
-          if (_swapOk(a[o.i].text, b[o.j].text, lang, nameSet, before)) {
+          final to = _fold(b[o.j].text);
+          final moved = to != _fold(a[o.i].text) && replaced.contains(to);
+          if (!moved && _swapOk(a[o.i].text, b[o.j].text, lang, nameSet, before)) {
             word[o.i] = b[o.j].text;
           } else {
             rough[o.i] = true;
@@ -240,10 +251,22 @@ class ModelCheck {
     return false;
   }
 
-  /// A number, in figures or in words.
+  /// A number, in figures or in words. The list stops at "tenth", so an ordinal
+  /// built on a later number word ("fifteenth" for fifteen + th, "twentieth"
+  /// for twenty written with ieth, "hundredth") is a number too. Without that,
+  /// "fifteenth" to "sixteenth" passes as one misheard word.
   static bool isNumber(String word) {
     final w = _fold(word);
-    return RegExp(r'\d').hasMatch(w) || numberWords.contains(w);
+    return RegExp(r'\d').hasMatch(w) || numberWords.contains(w) || _ordinal(w);
+  }
+
+  /// [w] is already folded. "teenth" words are the teen number plus th
+  /// ("fifteenth" is fifteen + th). The tens take ieth ("twentieth" is twenty).
+  /// Irregulars such as "first" and "fifth" are listed in [numberWords].
+  static bool _ordinal(String w) {
+    if (w.endsWith('ieth') && w.length > 4 && numberWords.contains('${w.substring(0, w.length - 4)}y')) return true;
+    if (w.endsWith('th') && w.length > 2 && numberWords.contains(w.substring(0, w.length - 2))) return true;
+    return false;
   }
 
   /// Lower case, without accents, with one kind of apostrophe.
@@ -392,18 +415,21 @@ class ModelCheck {
     ],
   };
 
-  /// Numbers in words, English and Spanish, folded (no accents).
+  /// Numbers in words, English and Spanish, folded (no accents). Spanish
+  /// ordinals from sexto on are listed (séptimo and décimo stored without
+  /// accents). English ordinals past tenth are recognised in [isNumber].
   static const Set<String> numberWords = {
     'zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', //
     'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty', 'thirty', //
     'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety', 'hundred', 'thousand', 'million', //
-    'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'twice', 'once',
+    'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'twelfth', 'twice', 'once',
     'cero', 'uno', 'una', 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'siete', 'ocho', 'nueve', 'diez',
     /* 'once' is in the English list */
     //
     'doce', 'trece', 'catorce', 'quince', 'dieciseis', 'diecisiete', 'dieciocho', 'diecinueve', 'veinte', //
     'treinta', 'cuarenta', 'cincuenta', 'sesenta', 'setenta', 'ochenta', 'noventa', 'cien', 'ciento', 'mil', //
-    'millon', 'primero', 'primera', 'segundo', 'segunda', 'tercero', 'tercera', 'cuarto', 'cuarta', 'quinto',
+    'millon', 'primero', 'primera', 'segundo', 'segunda', 'tercero', 'tercera', 'cuarto', 'cuarta', 'quinto', 'quinta', //
+    'sexto', 'sexta', 'septimo', 'septima', 'octavo', 'octava', 'noveno', 'novena', 'decimo', 'decima',
   };
 }
 
