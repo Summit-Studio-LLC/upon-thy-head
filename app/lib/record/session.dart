@@ -77,6 +77,10 @@ class RecordSession extends ChangeNotifier {
   /// Each Begin's number, so a start that fails late cannot end a later Begin's recording.
   int _attempt = 0;
 
+  /// The recorder said it is listening. Until then the screen does not say "Listening".
+  bool get started => _started;
+  bool _started = false;
+
   /// The discard confirmation sheet is up.
   bool get sheet => _sheet;
   bool _sheet = false;
@@ -142,6 +146,7 @@ class RecordSession extends ChangeNotifier {
     if (live || !canBegin) return;
     _state = RecordState.live;
     _couldNotStart = false;
+    _started = false;
     final attempt = ++_attempt;
     _sheet = false;
     _paused = false;
@@ -154,6 +159,7 @@ class RecordSession extends ChangeNotifier {
     if (practice) {
       try {
         await recorder.start(_path);
+        _heard(attempt);
       } catch (e) {
         debugPrint('record: could not start the practice: $e');
         // still this attempt: a discard (or a Begin after it) while start was in flight has moved on
@@ -178,6 +184,7 @@ class RecordSession extends ChangeNotifier {
     if (!live || _noted != d.id) return;
     try {
       await recorder.start(_path);
+      _heard(attempt);
     } catch (e) {
       debugPrint('record: could not start: $e');
       // still this attempt: a discard (or a Begin after it) while start was in flight has moved on
@@ -187,6 +194,12 @@ class RecordSession extends ChangeNotifier {
         notifyListeners();
       }
     }
+  }
+
+  void _heard(int attempt) {
+    if (!live || attempt != _attempt || _disposed) return;
+    _started = true;
+    notifyListeners();
   }
 
   void _onPaused(bool on) {

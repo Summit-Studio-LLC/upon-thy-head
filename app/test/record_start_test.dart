@@ -104,18 +104,27 @@ void main() {
     s.discard();
     unawaited(s.begin());
     await until(() => rec.waiting.length == 2);
+    expect(s.started, isFalse, reason: 'started before the recorder said so');
     // the first start fails now: the second Begin goes on
     rec.waiting.first.completeError(Exception('Session activation failed'));
     await Future<void>.delayed(Duration.zero);
     expect(s.live, isTrue, reason: 'a late failure of the first Begin ended the second');
+    expect(s.started, isFalse);
     expect(s.couldNotStart, isFalse);
     // the second fails: that one is ended, and said
     rec.waiting.last.completeError(Exception('Session activation failed'));
     await until(() => !s.live);
     expect(s.couldNotStart, isTrue);
-    // disposed while a start is in flight: a late failure touches nothing
+    // a start that answers: now it is listening
     unawaited(s.begin());
     await until(() => rec.waiting.length == 3);
+    expect(s.started, isFalse);
+    rec.waiting.last.complete();
+    await until(() => s.started);
+    s.discard();
+    // disposed while a start is in flight: a late failure touches nothing
+    unawaited(s.begin());
+    await until(() => rec.waiting.length == 4);
     s.dispose();
     rec.waiting.last.completeError(Exception('Session activation failed'));
     await Future<void>.delayed(Duration.zero);

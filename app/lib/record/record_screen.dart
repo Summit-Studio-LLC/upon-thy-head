@@ -213,7 +213,8 @@ class _RecordLayerState extends State<RecordLayer> with SingleTickerProviderStat
                     child: Text(widget.practice ? Strings.practice : Strings.newBlessing, style: serif(17, 24, p.ink3, italic: true), textAlign: TextAlign.center),
                   ),
                   Fade(
-                    on: live,
+                    // only once the recorder has said it is listening (iOS refuses during a call)
+                    on: live && s.started,
                     inDuration: const Duration(milliseconds: 500),
                     outDuration: const Duration(milliseconds: 500),
                     delay: const Duration(milliseconds: 500),
