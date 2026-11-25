@@ -144,8 +144,12 @@ class ModelStore(private val context: Context, private val changed: (Map<String,
         send(spec, true)
     }
 
+    /** This download has already thrown its piece away once after a 416 (see [fetch]). */
+    private var startedOver = false
+
     private fun run(spec: Spec) {
         var wait = 2000L
+        startedOver = false
         try {
             while (!stopping) {
                 try {
@@ -225,8 +229,11 @@ class ModelStore(private val context: Context, private val changed: (Map<String,
                     // disk is still short of the model, so it is not finished: throw it away
                     // and ask for the whole file, with no Range. A 416 on a request that
                     // asked for no range is the server refusing the file, and asking again
-                    // would never end.
-                    if (have == 0L || (!part.delete() && part.exists())) throw ServerException("HTTP 416")
+                    // would never end. Only once: a second 416 means the server's file is
+                    // shorter than the model, and starting over again would download it
+                    // again and again, as fast as the network allows.
+                    if (have == 0L || startedOver || (!part.delete() && part.exists())) throw ServerException("HTTP 416")
+                    startedOver = true
                     return false
                 }
                 val append = when {
