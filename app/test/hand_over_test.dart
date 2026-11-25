@@ -389,5 +389,29 @@ void main() {
         });
       }
     }
+
+    // SHARE-11 / ES-9: a ring that adds exactly one blessing to those already here speaks of one
+    for (final (lang, body, keep) in [
+      (UiLanguage.english, 'It joins your ring by its date. Read it first, then keep it.', 'Keep it'),
+      (UiLanguage.spanish, 'Se une a tu anillo según su fecha. Léela primero y luego guárdala.', 'Guardarla'),
+    ]) {
+      testWidgets('one more blessing: ${lang.name}, the singular body and Keep it', (t) async {
+        Strings.use(lang);
+        final bundle = RingBundle.of(emmasRing(), keptBy: 'Mom');
+        final ids = [for (final r in bundle.records) r.id];
+        final n = ringNews(bundle, ids.take(ids.length - 1).toSet());
+        expect(n.fresh, hasLength(1));
+        await show(t, RingArrivalLayer(palette: Palette.lamplight, arrival: ArrivalRing(bundle, n.fresh, n.had), more: true, onKeep: () {}, onNotNow: () {}));
+        expect(t.takeException(), isNull);
+        final shown = t.widget<Text>(find.descendant(of: find.byKey(const Key('ring-arrival')), matching: find.textContaining(body))).data!;
+        expect(shown, endsWith(body));
+        expect(shown, startsWith(lang == UiLanguage.spanish ? 'Guardada por Mom, ' : 'Kept by Mom, '));
+        await t.ensureVisible(find.byKey(const Key('ring-arrival-continue')));
+        await t.tap(find.byKey(const Key('ring-arrival-continue')));
+        await t.pump(const Duration(milliseconds: 300));
+        expect(find.descendant(of: find.byKey(const Key('ring-arrival-keep')), matching: find.text(keep)), findsOneWidget);
+        await t.pumpWidget(const SizedBox());
+      });
+    }
   });
 }

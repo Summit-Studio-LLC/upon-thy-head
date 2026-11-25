@@ -295,6 +295,7 @@ class Strings {
   static String get linkFull => _w.linkFull;
   static String get linkTooBig => _w.linkTooBig;
   static String get linkUnavailable => _w.linkUnavailable;
+  static String get fileNotSent => _w.fileNotSent;
   static String get linksLede => _w.linksLede;
   static String get linksNone => _w.linksNone;
   static String get stop => _w.stop;
@@ -447,10 +448,11 @@ class Strings {
   static String get ringWelcome => _w.ringWelcome;
   static String ringWelcomeBody(String keptBy, int n, DateTime first, {bool yearOnly = false}) => _w.ringWelcomeBody(keptBy, n, first, yearOnly: yearOnly);
   static String ringMore(int n) => _w.ringMore(n);
-  static String ringMoreBody(String keptBy, DateTime first, DateTime last, {bool firstYearOnly = false, bool lastYearOnly = false}) =>
-      _w.ringMoreBody(keptBy, first, last, firstYearOnly: firstYearOnly, lastYearOnly: lastYearOnly);
+  static String ringMoreBody(String keptBy, DateTime first, DateTime last, {bool firstYearOnly = false, bool lastYearOnly = false, bool one = false}) =>
+      _w.ringMoreBody(keptBy, first, last, firstYearOnly: firstYearOnly, lastYearOnly: lastYearOnly, one: one);
   static String ofTotal(int i, int n) => _w.ofTotal(i, n);
   static String get keepThem => _w.keepThem;
+  static String get keepIt => _w.keepIt;
   static String get ringAlreadyHave => _w.ringAlreadyHave;
   static String keptForYouBy(List<String> names) => _w.keptForYouBy(names);
   static String keptByLine(String name) => _w.keptByLine(name);
@@ -632,6 +634,7 @@ extension WordsCatalogue on Words {
         'linkFull': linkFull,
         'linkTooBig': linkTooBig,
         'linkUnavailable': linkUnavailable,
+        'fileNotSent': fileNotSent,
         'linksLede': linksLede,
         'linksNone': linksNone,
         'stop': stop,
@@ -776,6 +779,7 @@ extension WordsCatalogue on Words {
         'ringMoreBody': ringMoreBody('Mom', DateTime(2014, 8, 1), DateTime(2024, 5, 1)),
         'ofTotal': ofTotal(1, 7),
         'keepThem': keepThem,
+        'keepIt': keepIt,
         'ringAlreadyHave': ringAlreadyHave,
         'keptForYouBy': keptForYouBy(['Dad', 'Mom']),
         'keptByLine': keptByLine('Dad'),
@@ -1182,6 +1186,9 @@ class Words {
   String get linkFull => 'No more links can be made today. Try again tomorrow.';
   String get linkTooBig => 'This blessing is too long for a link.';
   String get linkUnavailable => 'A link cannot be made just now.';
+
+  /// The file could not be written or handed to the share sheet (the app's sheet comes back to try again).
+  String get fileNotSent => 'This blessing could not be sent as a file just now.';
   String get linksLede => 'Each link stops working on its date. You can stop one sooner.';
   String get linksNone => 'No links yet. Each one you send will be here.';
   String get stop => 'Stop';
@@ -1388,15 +1395,18 @@ class Words {
   }
 
   String ringMore(int n) => n == 1 ? 'One more of your blessings' : '${count(n)} more of your blessings';
-  String ringMoreBody(String keptBy, DateTime first, DateTime last, {bool firstYearOnly = false, bool lastYearOnly = false}) {
+  /// [one]: a single new blessing ("It joins your ring by its date. Read it first, then keep it.").
+  String ringMoreBody(String keptBy, DateTime first, DateTime last, {bool firstYearOnly = false, bool lastYearOnly = false, bool one = false}) {
     final a = _since(first, firstYearOnly), b = _since(last, lastYearOnly);
     final range = a == b ? a : '$a to $b';
-    return '${keptBy.isEmpty ? range : 'Kept by $keptBy, $range'}. They join your ring by their dates. Read them first, then keep them.';
+    final rest = one ? 'It joins your ring by its date. Read it first, then keep it.' : 'They join your ring by their dates. Read them first, then keep them.';
+    return '${keptBy.isEmpty ? range : 'Kept by $keptBy, $range'}. $rest';
   }
 
   /// "1 of 7"
   String ofTotal(int i, int n) => '$i of $n';
   String get keepThem => 'Keep them';
+  String get keepIt => 'Keep it';
   String get ringAlreadyHave => 'You already have these blessings.';
 
   /// Under the count on the person's own sky: "Kept for you by Dad", "… by Dad and Mom".
@@ -2003,6 +2013,8 @@ class _Spanish implements Words {
   @override
   String get linkUnavailable => 'Ahora no se puede crear un enlace.';
   @override
+  String get fileNotSent => 'Ahora no se pudo enviar esta bendición como archivo.';
+  @override
   String get linksLede => 'Cada enlace deja de funcionar en su fecha. Puedes detenerlo antes.';
   @override
   String get linksNone => 'Todavía no hay enlaces. Cada uno que envíes estará aquí.';
@@ -2344,16 +2356,21 @@ class _Spanish implements Words {
   @override
   String ringMore(int n) => n == 1 ? 'Una bendición más para ti' : '${count(n)} bendiciones más para ti';
   @override
-  String ringMoreBody(String keptBy, DateTime first, DateTime last, {bool firstYearOnly = false, bool lastYearOnly = false}) {
+  String ringMoreBody(String keptBy, DateTime first, DateTime last, {bool firstYearOnly = false, bool lastYearOnly = false, bool one = false}) {
     final a = _since(first, firstYearOnly), b = _since(last, lastYearOnly);
     final range = a == b ? a : 'de $a a $b';
-    return '${keptBy.isEmpty ? '${range[0].toUpperCase()}${range.substring(1)}' : 'Guardadas por $keptBy, $range'}. Se unen a tu anillo según sus fechas. Léelas primero y luego guárdalas.';
+    // una bendición: singular and feminine, as the plural is
+    final kept = one ? 'Guardada' : 'Guardadas';
+    final rest = one ? 'Se une a tu anillo según su fecha. Léela primero y luego guárdala.' : 'Se unen a tu anillo según sus fechas. Léelas primero y luego guárdalas.';
+    return '${keptBy.isEmpty ? '${range[0].toUpperCase()}${range.substring(1)}' : '$kept por $keptBy, $range'}. $rest';
   }
 
   @override
   String ofTotal(int i, int n) => '$i de $n';
   @override
   String get keepThem => 'Guardarlas';
+  @override
+  String get keepIt => 'Guardarla';
   @override
   String get ringAlreadyHave => 'Ya tienes estas bendiciones.';
   @override

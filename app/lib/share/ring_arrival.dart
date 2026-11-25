@@ -86,7 +86,7 @@ class RingArrivalLayerState extends State<RingArrivalLayer> {
     final title = widget.more ? Strings.ringMore(n) : Strings.ringWelcome;
     final body = widget.more
         ? Strings.ringMoreBody(a.ring.keptBy, _local(_first), _local(_last),
-            firstYearOnly: _first.precision == DatePrecision.year, lastYearOnly: _last.precision == DatePrecision.year)
+            firstYearOnly: _first.precision == DatePrecision.year, lastYearOnly: _last.precision == DatePrecision.year, one: n == 1)
         : Strings.ringWelcomeBody(a.ring.keptBy, n, _local(_first), yearOnly: _first.precision == DatePrecision.year);
     return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(28, mq.viewPadding.top + 40, 28, mq.viewPadding.bottom + 28),
@@ -166,7 +166,7 @@ class RingArrivalLayerState extends State<RingArrivalLayer> {
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: PillBtn(key: const Key('ring-arrival-keep'), label: Strings.keepThem, palette: p, kind: PillKind.primary, height: 48, fontSize: 16, onTap: widget.onKeep),
+                child: PillBtn(key: const Key('ring-arrival-keep'), label: widget.arrival.fresh.length == 1 ? Strings.keepIt : Strings.keepThem, palette: p, kind: PillKind.primary, height: 48, fontSize: 16, onTap: widget.onKeep),
               ),
             ]),
           ),
