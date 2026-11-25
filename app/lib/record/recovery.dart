@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../data/blessing.dart';
+import '../data/quiet.dart';
 import '../data/store.dart';
 import '../sky/astro.dart';
 import '../strings.dart';
@@ -104,7 +105,7 @@ class RecordingNote {
       try {
         if (await f.exists()) await f.delete();
       } on FileSystemException catch (e) {
-        debugPrint('recovery: could not remove ${f.path}: $e');
+        debugPrint(kDebugMode ? 'recovery: could not remove ${f.path}: $e' : 'recovery: could not remove a note: ${quiet(e)}');
       }
     }
   }
@@ -224,7 +225,7 @@ class Recovery {
       try {
         note = RecordingNote.fromJson(jsonDecode(await f.readAsString()));
       } catch (e) {
-        debugPrint('recovery: unreadable note ${p.basename(f.path)}: $e');
+        debugPrint(kDebugMode ? 'recovery: unreadable note ${p.basename(f.path)}: $e' : 'recovery: unreadable note: ${quiet(e)}');
       }
       if (note == null) {
         // not a note this app wrote whole; the clean-up removes whatever it pointed at
@@ -240,7 +241,7 @@ class Recovery {
           try {
             audio = await joiner.join(audioDir, note.id);
           } catch (e) {
-            debugPrint('recovery: could not join ${note.id}: $e');
+            debugPrint(kDebugMode ? 'recovery: could not join ${note.id}: $e' : 'recovery: could not join: ${quiet(e)}');
             continue;
           }
           if (audio != null) {
@@ -261,11 +262,11 @@ class Recovery {
         audio = await joiner.join(audioDir, note.id);
       } catch (e) {
         // leave the note and the parts; the next launch tries again
-        debugPrint('recovery: could not join ${note.id}: $e');
+        debugPrint(kDebugMode ? 'recovery: could not join ${note.id}: $e' : 'recovery: could not join: ${quiet(e)}');
         continue;
       }
       if (audio == null) {
-        debugPrint('recovery: ${note.id} had nothing recorded');
+        if (kDebugMode) debugPrint('recovery: ${note.id} had nothing recorded');
         await RecordingNote.remove(audioDir, note.id);
         continue;
       }
@@ -274,7 +275,7 @@ class Recovery {
       final b = note.toBlessing(audio: audio, now: _now(), personId: people.contains(note.personId) ? note.personId : '');
       await store.create(b);
       await RecordingNote.remove(audioDir, note.id);
-      debugPrint('recovery: kept ${note.id} ($audio)');
+      if (kDebugMode) debugPrint('recovery: kept ${note.id} ($audio)');
       out.add(b);
     }
     out.sort((a, b) => a.utc.compareTo(b.utc));
@@ -300,10 +301,10 @@ class Recovery {
         File(p.join(audioDir, n)).deleteSync();
         removed.add(n);
       } on FileSystemException catch (e) {
-        debugPrint('recovery: could not remove $n: $e');
+        debugPrint(kDebugMode ? 'recovery: could not remove $n: $e' : 'recovery: could not remove a file: ${quiet(e)}');
       }
     }
-    if (removed.isNotEmpty) debugPrint('recovery: removed ${removed.length} stray file(s): ${removed.join(', ')}');
+    if (kDebugMode && removed.isNotEmpty) debugPrint('recovery: removed ${removed.length} stray file(s): ${removed.join(', ')}');
     return removed;
   }
 }

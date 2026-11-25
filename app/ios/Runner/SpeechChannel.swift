@@ -118,7 +118,10 @@ enum SpeechChannel {
         do {
           let w = try await OnDeviceSpeech.transcribe(URL(fileURLWithPath: path), language: language)
           let ms = Int(Date().timeIntervalSince(t0) * 1000)
+          // how long it took says how long the blessing was: debug builds only (rule 2)
+          #if DEBUG
           NSLog("speech: %@ %@ in %d ms", w.engine.rawValue, w.locale, ms)
+          #endif
           await MainActor.run { result(["text": w.text, "engine": w.engine.rawValue, "locale": w.locale, "ms": ms, "trace": OnDeviceSpeech.trace]) }
         } catch OnDeviceSpeech.Failure.unavailable(let why) {
           await MainActor.run { result(FlutterError(code: "unavailable", message: why, details: nil)) }
@@ -282,7 +285,10 @@ final class SegmentRecorder: NSObject, AVAudioRecorderDelegate {
       if paused { return }
       closePart()
       paused = true
+      // a release log says nothing of a recording, not even when one was paused (rule 2)
+      #if DEBUG
       NSLog("speech: interrupted; %d part(s) kept", parts.count)
+      #endif
       onPaused?(true)
     } else if paused, shouldResume || UIApplication.shared.applicationState == .active {
       resume()
@@ -299,10 +305,14 @@ final class SegmentRecorder: NSObject, AVAudioRecorderDelegate {
       try AVAudioSession.sharedInstance().setActive(true)
       try startPart()
       paused = false
+      #if DEBUG
       NSLog("speech: listening again, part %d", parts.count)
+      #endif
       onPaused?(false)
     } catch {
+      #if DEBUG
       NSLog("speech: could not listen again yet: %@", "\(error)")
+      #endif
     }
   }
 
@@ -407,7 +417,10 @@ final class SegmentRecorder: NSObject, AVAudioRecorderDelegate {
     }
     export(parts, into: joining, preset: AVAssetExportPresetPassthrough) { r in
       if case .failure(let e) = r {
+        // the error can name the recording's file: debug builds only
+        #if DEBUG
         NSLog("speech: copying the parts failed (%@); encoding them instead", "\(e)")
+        #endif
         try? fm.removeItem(at: joining)
         return export(parts, into: joining, preset: AVAssetExportPresetAppleM4A, finished)
       }

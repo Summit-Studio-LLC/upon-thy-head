@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../data/blessing.dart';
+import '../data/quiet.dart';
 import 'keep_awake.dart';
 import 'recovery.dart';
 import 'transcriber.dart';
@@ -161,7 +162,7 @@ class RecordSession extends ChangeNotifier {
         await recorder.start(_path);
         _heard(attempt);
       } catch (e) {
-        debugPrint('record: could not start the practice: $e');
+        debugPrint(kDebugMode ? 'record: could not start the practice: $e' : 'record: could not start the practice: ${quiet(e)}');
         // still this attempt: a discard (or a Begin after it) while start was in flight has moved on
         if (live && attempt == _attempt && !_disposed) {
           discard();
@@ -178,7 +179,7 @@ class RecordSession extends ChangeNotifier {
     try {
       await RecordingNote.of(d).write(audioDir);
     } catch (e) {
-      debugPrint('record: could not write the recording note: $e');
+      debugPrint(kDebugMode ? 'record: could not write the recording note: $e' : 'record: could not write the recording note: ${quiet(e)}');
     }
     // discarded while the note was being written
     if (!live || _noted != d.id) return;
@@ -186,7 +187,7 @@ class RecordSession extends ChangeNotifier {
       await recorder.start(_path);
       _heard(attempt);
     } catch (e) {
-      debugPrint('record: could not start: $e');
+      debugPrint(kDebugMode ? 'record: could not start: $e' : 'record: could not start: ${quiet(e)}');
       // still this attempt: a discard (or a Begin after it) while start was in flight has moved on
       if (live && attempt == _attempt && !_disposed) {
         discard();
@@ -256,7 +257,7 @@ class RecordSession extends ChangeNotifier {
     try {
       audioPath = await recorder.stop();
     } catch (e) {
-      debugPrint('record: could not stop: $e');
+      debugPrint(kDebugMode ? 'record: could not stop: $e' : 'record: could not stop: ${quiet(e)}');
       audioPath = null;
     }
     return audioPath;
@@ -276,7 +277,7 @@ class RecordSession extends ChangeNotifier {
       words = t.text;
       _settle(t.later ? WordsState.later : t.unavailable ? WordsState.unavailable : WordsState.done);
     } catch (e) {
-      debugPrint('speech: $e');
+      debugPrint(kDebugMode ? 'speech: $e' : 'speech: ${quiet(e)}');
       _settle(WordsState.failed);
     }
   }
