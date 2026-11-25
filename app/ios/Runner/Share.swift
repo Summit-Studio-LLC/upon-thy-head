@@ -49,6 +49,13 @@ enum ShareChannel {
   /// window is resized, so the popover stays on the button.
   static var anchor: UIView?
 
+  /// What a failure may say in the log and to Dart: its domain and code, never its description,
+  /// which names the file and so the blessing's title.
+  static func why(_ error: Error) -> String {
+    let e = error as NSError
+    return "\(e.domain) \(e.code)"
+  }
+
   static func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
     let args = call.arguments as? [String: Any] ?? [:]
     if ["text", "pdf", "file", "link"].contains(call.method) {
@@ -72,9 +79,10 @@ enum ShareChannel {
         try doc.write(to: url)
         present(ShareItem(item: url, subject: doc.title), result)
       } catch {
-        NSLog("share: %@", error.localizedDescription)
+        // its domain and code only: the description names the file, and so the blessing (rule 2)
+        NSLog("share: %@", Self.why(error))
         clean()
-        result(FlutterError(code: "pdf", message: error.localizedDescription, details: nil))
+        result(FlutterError(code: "pdf", message: Self.why(error), details: nil))
       }
     case "file":
       close()
@@ -87,9 +95,9 @@ enum ShareChannel {
         try bytes.data.write(to: url, options: [.atomic, .completeFileProtection])
         present(ShareItem(item: url, subject: args["title"] as? String ?? ""), result)
       } catch {
-        NSLog("share: %@", error.localizedDescription)
+        NSLog("share: %@", Self.why(error))
         clean()
-        result(FlutterError(code: "file", message: error.localizedDescription, details: nil))
+        result(FlutterError(code: "file", message: Self.why(error), details: nil))
       }
     case "link":
       guard let s = args["url"] as? String, let url = URL(string: s), url.scheme == "https" || url.scheme == "http" else {
@@ -465,7 +473,7 @@ enum BlessingInbox {
       NSLog("receive: launched with %d file(s)", urls.count)
       urls.forEach(receive)
       // after the whole batch: one file's read must not wipe the folder the others are still in
-      cleanInbox()
+      removeEmptyInbox()
       // a universal link (the app was closed), or the simulator's stand-in for one
       let links = (connectionOptions?.userActivities ?? []).compactMap(webLink) + contexts.filter(isTestLink)
       links.forEach(receiveLink)
@@ -482,7 +490,7 @@ enum BlessingInbox {
       NSLog("receive: opened with %d file(s)", urls.count)
       urls.forEach(receive)
       // after the whole batch: one file's read must not wipe the folder the others are still in
-      cleanInbox()
+      removeEmptyInbox()
       let links = all.filter(isTestLink)
       links.forEach(receiveLink)
       return !urls.isEmpty || !links.isEmpty
@@ -581,7 +589,8 @@ enum BlessingInbox {
         coordinated = ["bytes": FlutterStandardTypedData(bytes: data), "name": u.lastPathComponent]
       }
     }
-    if let err { NSLog("receive: %@", err.localizedDescription) }
+    // its domain and code only: the description names the file, and so the blessing (rule 2)
+    if let err { NSLog("receive: %@ %d", err.domain, err.code) }
     return coordinated
   }
 
@@ -602,6 +611,14 @@ enum BlessingInbox {
 
   static func cleanInbox() {
     try? FileManager.default.removeItem(at: inbox)
+  }
+
+  /// After a handover: the folder goes only once it is empty. Each read removed its own copy, so
+  /// what is left is a file iOS has put there for a handover still to come, which must not be lost;
+  /// `ready` sweeps whatever a crash left, at the next launch.
+  static func removeEmptyInbox() {
+    let fm = FileManager.default
+    if (try? fm.contentsOfDirectory(atPath: inbox.path))?.isEmpty == true { try? fm.removeItem(at: inbox) }
   }
 
   /// Tests: any `.blessing` file anywhere in the app's folders.

@@ -28,7 +28,13 @@ class RunnerTests: XCTestCase {
     let second = BlessingInbox.read(b)
     XCTAssertEqual(blessingBytes(second), bBytes, "second file was unreadable: \(second)")
 
-    BlessingInbox.cleanInbox()
+    // a file iOS put there for a later handover keeps the folder, and the file
+    let later = inbox.appendingPathComponent("later.blessing")
+    try Data("share9-later".utf8).write(to: later)
+    BlessingInbox.removeEmptyInbox()
+    XCTAssertTrue(fm.fileExists(atPath: later.path), "a file still to be handed over was removed")
+    XCTAssertEqual(blessingBytes(BlessingInbox.read(later)), Data("share9-later".utf8))
+    BlessingInbox.removeEmptyInbox()
     XCTAssertFalse(fm.fileExists(atPath: inbox.path), "Documents/Inbox should be gone after the batch")
 
     try assertFileOutsideHomeIsLeftAlone()
@@ -49,15 +55,13 @@ class RunnerTests: XCTestCase {
     do {
       try bytes.write(to: candidate)
     } catch {
-      NSLog("SHARE-9: skipped outside-home check; /private/tmp is not writable (%@)", "\(error)")
-      return
+      throw XCTSkip("outside-home check: /private/tmp is not writable (\(error))")
     }
     let resolved = candidate.resolvingSymlinksInPath()
     let path = resolved.path
     if path == home || path.hasPrefix(home + "/") {
       try? fm.removeItem(at: resolved)
-      NSLog("SHARE-9: skipped outside-home check; %@ resolves inside the app home", path)
-      return
+      throw XCTSkip("outside-home check: \(path) resolves inside the app home")
     }
     defer { try? fm.removeItem(at: resolved) }
     _ = BlessingInbox.read(candidate)
