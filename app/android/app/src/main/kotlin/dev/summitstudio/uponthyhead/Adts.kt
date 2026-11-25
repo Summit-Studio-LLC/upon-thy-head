@@ -59,7 +59,8 @@ object Adts {
         while (at + 7 <= b.size) {
             val b0 = b[at].toInt() and 0xFF
             val b1 = b[at + 1].toInt() and 0xFF
-            if (b0 != 0xFF || (b1 and 0xF0) != 0xF0) { damaged = true; break }
+            // the sync word, then layer 0, as every ADTS header has
+            if (b0 != 0xFF || (b1 and 0xF6) != 0xF0) { damaged = true; break }
             val noCrc = b1 and 1 == 1
             val b2 = b[at + 2].toInt() and 0xFF
             val b3 = b[at + 3].toInt() and 0xFF
@@ -79,7 +80,7 @@ object Adts {
         // fewer than a header's bytes left: a cut inside a header only if they could start one
         if (!damaged && at < b.size && at + 7 > b.size) {
             val b0 = b[at].toInt() and 0xFF
-            if (b0 != 0xFF || (at + 1 < b.size && (b[at + 1].toInt() and 0xF0) != 0xF0)) damaged = true
+            if (b0 != 0xFF || (at + 1 < b.size && (b[at + 1].toInt() and 0xF6) != 0xF0)) damaged = true
         }
         return (if (out.isEmpty()) null else Frames(rate, channels, type, out)) to damaged
     }
