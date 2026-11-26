@@ -106,10 +106,14 @@ enum ShareChannel {
       present(ShareItem(item: url, subject: args["title"] as? String ?? ""), result)
     case "receiving":
       BlessingInbox.ready(result)
+    #if DEBUG
+    // tests only: what the last sheet was handed and any file left behind hold a file's name, and so
+    // a blessing's title; a release build does not answer
     case "debugItems":
       result(lastItems)
     case "debugReceivedLeft":
       result(BlessingInbox.leftovers())
+    #endif
     case "dismiss":
       if let s = sheet, s.presentingViewController != nil {
         s.dismiss(animated: false) { finish() }
@@ -136,7 +140,9 @@ enum ShareChannel {
       clean()
       return result(FlutterError(code: "share", message: "no window", details: nil))
     }
+    #if DEBUG
     lastItems = [describe(item.item)]
+    #endif
     let vc = UIActivityViewController(activityItems: [item], applicationActivities: nil)
     // nothing that would keep or file it on the app's behalf
     vc.excludedActivityTypes = [.addToReadingList, .assignToContact, .openInIBooks]
@@ -417,7 +423,11 @@ struct SharedPdf {
     // ---- drawing ----
     var box = page
     let info: [CFString: Any] = [kCGPDFContextTitle: title]
-    guard let ctx = CGContext(url as CFURL, mediaBox: &box, info as CFDictionary) else {
+    // drawn into memory and written below: Core Graphics, given the file's address, logs it when it
+    // cannot open it, and the address holds the blessing's title (rule 2)
+    let pdf = NSMutableData()
+    guard let consumer = CGDataConsumer(data: pdf as CFMutableData),
+          let ctx = CGContext(consumer: consumer, mediaBox: &box, info as CFDictionary) else {
       throw NSError(domain: "share", code: 1, userInfo: [NSLocalizedDescriptionKey: "could not make the PDF"])
     }
     let footerFont = Self.font(italic: false, size: Self.footerSize, figures: true)
@@ -450,6 +460,7 @@ struct SharedPdf {
       ctx.endPDFPage()
     }
     ctx.closePDF()
+    try (pdf as Data).write(to: url, options: [.atomic, .completeFileProtection])
   }
 }
 
@@ -557,7 +568,7 @@ enum BlessingInbox {
     let w = waiting
     waiting = []
     result(w)
-    cleanInbox()
+    sweepInbox()
   }
 
   /// A file from iOS (any thread-safe point on the main thread).
@@ -582,11 +593,12 @@ enum BlessingInbox {
     NSFileCoordinator().coordinate(readingItemAt: url, options: [.withoutChanges], error: &err) { u in
       guard let h = try? FileHandle(forReadingFrom: u) else { return }
       defer { try? h.close() }
-      let data = (try? h.read(upToCount: maxBytes + 1)) ?? Data()
+      // a read that fails (a folder, a file gone) is unreadable, never an empty blessing
+      guard let data = try? h.read(upToCount: maxBytes + 1) else { return }
       if data.count > maxBytes {
         coordinated = ["tooLarge": true]
       } else {
-        coordinated = ["bytes": FlutterStandardTypedData(bytes: data), "name": u.lastPathComponent]
+        coordinated = ["bytes": FlutterStandardTypedData(bytes: data)]
       }
     }
     // nothing of the error: its description names the file, and a file provider's domain could too
@@ -597,11 +609,19 @@ enum BlessingInbox {
   /// The app's own folders, resolved (/private/var and /var are the same place).
   static var home: String { URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath().path }
 
+  /// The copy iOS put in Documents/Inbox, once read: that one entry only. Its folder is resolved,
+  /// the entry itself is not, so a link is removed and never what it points to; a folder is never
+  /// removed; anything outside Inbox (a file opened in place, the app's own) is left alone.
+  /// (cleanInbox() here would delete the rest of the batch, still unread.)
   static func removeIfOurs(_ url: URL) {
-    let path = url.resolvingSymlinksInPath().path
-    guard path.hasPrefix(home + "/") else { return }
-    // this file only. cleanInbox() here would delete the rest of the batch, still unread.
-    try? FileManager.default.removeItem(atPath: path)
+    let box = inbox.resolvingSymlinksInPath().path
+    let folder = url.deletingLastPathComponent().resolvingSymlinksInPath().path
+    guard folder == box || folder.hasPrefix(box + "/") else { return }
+    let path = folder + "/" + url.lastPathComponent
+    // attributesOfItem does not follow a link at the end of the path
+    guard let kind = (try? FileManager.default.attributesOfItem(atPath: path))?[.type] as? FileAttributeType,
+          kind == .typeRegular || kind == .typeSymbolicLink else { return }
+    _ = path.withCString { unlink($0) }
   }
 
   /// Documents/Inbox, where iOS puts the copies it hands an app; nothing of ours lives there.
@@ -611,6 +631,39 @@ enum BlessingInbox {
 
   static func cleanInbox() {
     try? FileManager.default.removeItem(at: inbox)
+  }
+
+  /// How long a copy may wait in Inbox before it is taken for one left behind (a crash between iOS
+  /// copying it and handing it over): far longer than any handover takes.
+  static let leftBehind: TimeInterval = 3600
+
+  /// When Dart is ready: copies left behind go, and the folder once empty. A copy younger than
+  /// [leftBehind] may be one iOS has put there and not yet handed over, so it stays. Nothing is
+  /// followed out of Inbox: a link is removed as itself, a folder only once empty.
+  static func sweepInbox(now: Date = Date()) {
+    let fm = FileManager.default
+    func sweep(_ dir: URL) {
+      guard let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
+      for e in entries {
+        guard let a = try? fm.attributesOfItem(atPath: e.path), let kind = a[.type] as? FileAttributeType else { continue }
+        if kind == .typeDirectory {
+          sweep(e)
+          _ = e.withUnsafeFileSystemRepresentation { $0.map { rmdir($0) } }
+        } else if let at = changed(e), now.timeIntervalSince(at) > leftBehind {
+          _ = e.withUnsafeFileSystemRepresentation { $0.map { unlink($0) } }
+        }
+      }
+    }
+    sweep(inbox)
+    removeEmptyInbox()
+  }
+
+  /// When the entry itself last changed (its status, not its contents' date): a copy iOS made
+  /// keeps the original's modification date, but its status changes when it is made.
+  static func changed(_ url: URL) -> Date? {
+    var st = stat()
+    guard url.withUnsafeFileSystemRepresentation({ $0.map { lstat($0, &st) } }) == 0 else { return nil }
+    return Date(timeIntervalSince1970: TimeInterval(st.st_ctimespec.tv_sec))
   }
 
   /// After a handover: the folder goes only once it is empty. Each read removed its own copy, so
