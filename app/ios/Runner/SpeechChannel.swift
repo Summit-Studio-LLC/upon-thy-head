@@ -347,31 +347,73 @@ final class SegmentRecorder: NSObject, AVAudioRecorderDelegate {
   /// (or this one), and are already in it. Done with the file and its length in seconds; nil when
   /// nothing was recorded (every file empty), after removing the empty parts. On a failure everything
   /// is left on disk for the next launch.
+  ///
+  /// A file with bytes in it that cannot be read (damaged, or not readable just now) is never removed:
+  /// it may still hold the blessing. It is moved into `unreadable/` beside it ([unreadable]), which no
+  /// clean-up touches, and the recording is made from everything that can be read: a cut .m4a is made again from its
+  /// parts, and a damaged part is left out of the join. When nothing can be read, nothing is touched
+  /// and this fails, so the app keeps the note and shows the blessing as a draft without its
+  /// recording until a later launch can join it. Android does the same (SpeechChannel.kt).
   static func recover(_ target: URL, _ done: @escaping (Result<(URL, Double)?, Error>) -> Void) {
     let fm = FileManager.default
     let parts = partsOnDisk(target)
-    let got = fm.fileExists(atPath: target.path) ? seconds(target) : 0
-    if got > 0 {
-      parts.forEach { try? fm.removeItem(at: $0) }
-      return done(.success((target, got)))
+    let measured = parts.map { ($0, readable($0)) }
+    let unread = measured.filter { $0.1 == nil }.map { $0.0 }
+    let heard = measured.filter { ($0.1 ?? 0) > 0 }.map { $0.0 }
+    // the parts that read, as empty or with audio: removed once the recording is safe
+    let spent = parts.filter { !unread.contains($0) }
+    let got = readable(target)
+    if (got ?? 0) <= 0, heard.isEmpty, got == nil || !unread.isEmpty {
+      return done(.failure(NSError(domain: "record", code: 7, userInfo: [NSLocalizedDescriptionKey: "a recording could not be read"])))
     }
-    let heard = parts.filter { seconds($0) > 0 }
-    // a file at [target] that does not play is not a join (the shipped 1.1 exported in place, and an
-    // export cut short has no index); joining again replaces it
+    for u in unread + (got == nil ? [target] : []) {
+      do { try fm.moveItem(at: u, to: try unreadable(u)) } catch { return done(.failure(error)) }
+    }
+    if let g = got, g > 0 {
+      spent.forEach { try? fm.removeItem(at: $0) }
+      return done(.success((target, g)))
+    }
+    // a file at [target] that reads as empty is not a join
     try? fm.removeItem(at: target)
     if heard.isEmpty {
-      parts.forEach { try? fm.removeItem(at: $0) }
+      spent.forEach { try? fm.removeItem(at: $0) }
       return done(.success(nil))
     }
     join(heard, into: target) { r in
       switch r {
       case .success(let url):
-        parts.forEach { try? fm.removeItem(at: $0) }
+        spent.forEach { try? fm.removeItem(at: $0) }
         done(.success((url, seconds(url))))
       case .failure(let e):
         done(.failure(e))
       }
     }
+  }
+
+  /// Where recovery keeps a file it could not read: in the folder `unreadable/` beside it, which no
+  /// clean-up touches, as `<id>.unreadable.m4a` or `<id>.partN.unreadable.aac` (a number added if
+  /// that name is taken), as on Android (Adts.setAside).
+  static func unreadable(_ url: URL) throws -> URL {
+    let dir = url.deletingLastPathComponent().appendingPathComponent("unreadable")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let base = url.deletingPathExtension().lastPathComponent + ".unreadable", ext = url.pathExtension
+    var out = dir.appendingPathComponent("\(base).\(ext)")
+    var n = 1
+    while FileManager.default.fileExists(atPath: out.path) {
+      out = dir.appendingPathComponent("\(base).\(n).\(ext)")
+      n += 1
+    }
+    return out
+  }
+
+  /// Recovery's reading of a file: its length in seconds (0 when it is not there, is empty, or
+  /// opens with no audio), or nil when it has bytes in it but cannot be opened.
+  static func readable(_ url: URL) -> Double? {
+    let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
+    if size == 0 { return 0 }
+    guard let a = try? AVAudioFile(forReading: url) else { return nil }
+    let n = Double(a.length) / a.processingFormat.sampleRate
+    return n.isFinite ? n : 0
   }
 
   /// The length of the audio in the file, read to the end (an ADTS file has no index to ask).
