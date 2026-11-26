@@ -114,7 +114,11 @@ class _AfterLayerState extends State<AfterLayer> {
         Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
           Text(b == null ? '' : Strings.dayAndTime(b.local), key: const Key('after-meta'), style: sans(13, 18, p.ink2, tracking: .005)),
           const SizedBox(height: 8),
-          // the title settles once the words are written; until then a quiet line in its place
+          // the title settles once the words are written; until then a quiet line in its place.
+          // Locked: simply the one line, never cross-faded from what was there (rule 5)
+          if (widget.locked)
+            BalancedText(title, key: ValueKey(title), textKey: const Key('after-title'), maxScale: titleMaxScale, style: serif(34, 38, p.ink, tracking: -.012))
+          else
           AnimatedSwitcher(
             duration: const Duration(milliseconds: 600),
             switchInCurve: easeOut,
@@ -127,11 +131,13 @@ class _AfterLayerState extends State<AfterLayer> {
           const SizedBox(height: 12),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 320),
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 600),
-              layoutBuilder: (current, previous) => Stack(alignment: Alignment.topLeft, children: [...previous, ?current]),
-              child: Text(body, key: ValueKey(body), style: sans(17, 25, p.ink2)),
-            ),
+            child: widget.locked
+                ? Text(body, key: ValueKey(body), style: sans(17, 25, p.ink2))
+                : AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 600),
+                    layoutBuilder: (current, previous) => Stack(alignment: Alignment.topLeft, children: [...previous, ?current]),
+                    child: Text(body, key: ValueKey(body), style: sans(17, 25, p.ink2)),
+                  ),
           ),
           // Android: how far the writing has come, or the download that lets the words be written
           if (Phone.android && writing && !widget.locked) ...[

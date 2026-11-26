@@ -2145,7 +2145,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   // ---- the first launch from a blessing file: "Read first" ----
 
   Future<void> _startShared() async {
-    final f = _inbox.first;
+    // out of the inbox while it is read, so the inbox's own sheet never takes it a second time
+    final f = _inbox.removeAt(0);
     Arrival a;
     try {
       a = await _arrivalOf(f);
@@ -2153,24 +2154,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       a = ArrivalUnreadable(quiet(e));
     }
     if (!mounted) return;
-    if (_locked) {
-      // locked while it was read: the lock first. A blessing to read is kept as read and comes
-      // back after the unlock (never read again, nor taken a second time from the inbox); anything
-      // else is the usual first run then, and the file's own sheet after it.
+    if (_locked || _stage != Stage.home) {
+      // locked while it was read, or away from home now (a recording begun while locked, its
+      // review): the lock and that first. A blessing to read is kept as read and comes back on home
+      // (never read again); anything else is the usual first run then, and the file's own sheet
+      // after it.
       if (a is ArrivalNew) {
-        _inbox.remove(f);
         _shared = a.record.toBlessing(place: _where?.place ?? saltLakeTemple);
         _sharedParked = Onboard.sharedLine;
       } else {
+        _inbox.insert(0, f);
         _afterUnlock = FirstRunStart.opening;
       }
       return _go(Onboard.none);
     }
     if (a is! ArrivalNew) {
       // nothing to read here: the usual first run, and the file's own sheet after it
+      _inbox.insert(0, f);
       return _startOpening(shared: false);
     }
-    _inbox.remove(f);
     _shared = a.record.toBlessing(place: _where?.place ?? saltLakeTemple);
     _startOpening(shared: true);
   }
@@ -2217,6 +2219,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _line = const [];
     _engine.lineFor = 0;
     _go(Onboard.none);
+    // its reading page only on home: Keep can end with a recording's review in front (begun while
+    // locked, Review now unlocking)
+    if (!_locked && _stage != Stage.home) return _reloadFamily();
     await _openReceived(b.id);
   }
 
@@ -2276,7 +2281,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// remember it for the next launch.
   void _setRing(String ring) {
     _ring = _family.known(ring);
-    unawaited(_settings?.setSky(_ring));
+    unawaited(_settings?.setSky(_ring).catchError((Object e) => debugPrint('settings: ${quiet(e)}')));
     final list = _family.on(_ring);
     _setBlessings(list, focus: list.length - 1);
   }

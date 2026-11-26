@@ -518,6 +518,36 @@ void main() {
       h.dispose();
     });
 
+    testWidgets('1: locked on the after-Amen screen: what it said before goes at once, not faded out', (t) async {
+      final h = t.ensureSemantics();
+      final f = folder(t);
+      final api = RefusingLock();
+      final lock = AppLock(api: api, startUnlocked: true);
+      await pumpHome(t, f, lock: lock);
+      await tap(t, 'new');
+      await t.runAsync(() => session(t).checkPermissions(ask: false));
+      await settle(t);
+      await tap(t, 'begin');
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10600)));
+      await t.pump(const Duration(milliseconds: 50));
+      final g = await t.startGesture(t.getCenter(find.byKey(const Key('hold'))));
+      for (var i = 0; i < 24; i++) {
+        await t.pump(const Duration(milliseconds: 50));
+      }
+      await g.up();
+      await settle(t, frames: 60);
+      expect(stage(t, 'after'), isTrue);
+      expect(said(t).join(' | ').contains(Strings.noWordsHeard), isTrue, reason: 'unlocked, it says what came of it');
+      await t.runAsync(() => api.active!(const Duration(seconds: 61), true));
+      await t.pump(const Duration(milliseconds: 16));
+      expect(lock.locked, isTrue);
+      final all = said(t).join(' | ');
+      expect(all.contains(Strings.noWordsHeard), isFalse, reason: '"${Strings.noWordsHeard}" is still painted and read out as it fades, while locked');
+      expect(all.contains(Strings.recordingKeptBody), isFalse);
+      expect(all.contains(Strings.unlockToSeeIt), isTrue);
+      h.dispose();
+    });
+
     testWidgets('2: a first-run link read while the app locked is fetched once, and shown after the unlock', (t) async {
       final f = folder(t);
       final service = HeldService();
@@ -594,7 +624,7 @@ void main() {
       await settle(t, frames: 60);
       expect(await t.runAsync(() => f.store.get('kept-2')), isNotNull, reason: 'kept');
       expect(find.byKey(const Key('shared-preview')), findsNothing, reason: 'the preview stays with both its buttons dead');
-    }, skip: true); // on with the follow-up: another settings write after Keep is not yet caught
+    });
 
     testWidgets('5: given to Emma with For empty, Done, Edit, then to James: For follows', (t) async {
       final f = folder(t);
