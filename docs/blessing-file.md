@@ -89,7 +89,10 @@ record holding them all, only ever inside a locked link (website/PROTOCOL.md §2
   and `simctl openurl file://…` all come in this way.
 - The native side reads it (with the security scope and a file coordinator), deletes the copy iOS put
   in `Documents/Inbox`, and keeps the bytes in memory until Flutter asks. The original in Files is
-  left where it is. No copy stays in the app's folders.
+  left where it is. No copy stays in the app's folders: each read removes its own copy (a plain file
+  or a link, never a folder, never what a link points to, nothing outside Inbox), the folder goes
+  once empty, and when Flutter first asks, a copy older than an hour (one a crash left) is removed.
+  A younger one may be on its way to the app and stays until then (2026-11-25).
 - Nothing is shown while locked: the sheet is built only after Face ID or the passcode.
 - Nothing interrupts a recording: the file waits until the recording is over and the person is back
   on the sky, a reading page or Settings.
