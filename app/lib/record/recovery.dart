@@ -211,7 +211,8 @@ class Recovery {
 
   /// Every note left in the audio folder: the blessing saved as a draft (unless the store already
   /// has it, when the app was closed just after Amen), then the note removed. A recording in which
-  /// nothing was heard at all (closed within its first moment) leaves nothing.
+  /// nothing was heard at all (closed within its first moment) leaves nothing. One whose parts
+  /// cannot be joined now is saved as a draft without its recording, and keeps its note and parts.
   Future<List<Blessing>> recover() async {
     final dir = Directory(audioDir);
     if (!dir.existsSync()) return const [];
@@ -259,12 +260,20 @@ class Recovery {
         await RecordingNote.remove(audioDir, note.id);
         continue;
       }
+      // the family member it was for, if they are still here; else the person's own
+      Future<String> person() async => {for (final x in await store.people()) x.id}.contains(note!.personId) ? note.personId : '';
       final String? audio;
       try {
         audio = await joiner.join(audioDir, note.id);
       } catch (e) {
-        // leave the note and the parts; the next launch tries again
         debugPrint(kDebugMode ? 'recovery: could not join ${note.id}: $e' : 'recovery: could not join: ${quiet(e)}');
+        // the parts cannot be joined now (one damaged, or not readable just now; the native side
+        // refuses rather than delete it): the blessing shows as a draft without its recording, as
+        // after a join that failed at Amen, and the note and every part stay, so a later launch
+        // joins them into it (above)
+        final b = note.toBlessing(audio: '', now: _now(), personId: await person())..wordsStatus = WordsStatus.failed;
+        await store.create(b);
+        out.add(b);
         continue;
       }
       if (audio == null) {
@@ -272,9 +281,7 @@ class Recovery {
         await RecordingNote.remove(audioDir, note.id);
         continue;
       }
-      // the family member it was for, if they are still here; else the person's own
-      final people = {for (final x in await store.people()) x.id};
-      final b = note.toBlessing(audio: audio, now: _now(), personId: people.contains(note.personId) ? note.personId : '');
+      final b = note.toBlessing(audio: audio, now: _now(), personId: await person());
       await store.create(b);
       await RecordingNote.remove(audioDir, note.id);
       if (kDebugMode) debugPrint('recovery: kept ${note.id} ($audio)');

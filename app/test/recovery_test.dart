@@ -152,14 +152,29 @@ void main() {
     expect(files(), isEmpty);
   });
 
-  test('parts that cannot be joined now are left, with their note, for the next launch', () async {
+  // A part that is damaged, or cannot be read just now, makes the join fail (the native recovery
+  // refuses rather than delete it). The person must still see that a recording exists.
+  test('parts that cannot be joined now: a draft without its recording shows; note and parts stay', () async {
     await note('abc123').write(audio);
     file('abc123.part1.aac');
     final r = await recovery(joiner: FailingJoiner()).run();
-    expect(r.recovered, isEmpty);
+    expect(r.recovered, hasLength(1), reason: 'a recording that could not be joined does not show at all');
+    final d = (await store.get('abc123'))!;
+    expect(d.draft, isTrue);
+    expect(d.audio, '');
+    expect(d.wordsStatus, WordsStatus.failed, reason: 'as after a join that failed at Amen');
+    expect(r.recovered.single.id, 'abc123');
     expect(files(), ['abc123.part1.aac', 'abc123.recording.json'], reason: 'the clean-up must not take them');
+    // still not joinable at the next launch: nothing made twice, nothing removed
+    final again = await recovery(joiner: FailingJoiner()).run();
+    expect(again.recovered, isEmpty);
+    expect((await store.list()).where((b) => b.id == 'abc123'), hasLength(1));
+    expect(files(), ['abc123.part1.aac', 'abc123.recording.json']);
+    // joinable: joined into that draft
     final later = await recovery().run();
-    expect(later.recovered, hasLength(1));
+    expect(later.recovered, isEmpty);
+    expect((await store.get('abc123'))!.audio, 'abc123.m4a');
+    expect(files(), ['abc123.m4a']);
   });
 
   // AND-1: the parts could not be joined at Amen. The draft is saved without audio, as after Amen
