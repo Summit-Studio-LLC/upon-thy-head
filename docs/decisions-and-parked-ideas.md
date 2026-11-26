@@ -6,6 +6,94 @@ Kept so nothing said in conversation is lost. Newest decisions first. Dates are 
 
 ### 2026-11-25
 
+- **A defect sweep of the app and the website (from the coordinator's brief: find and fix real defects before families do).** Eight Codex reviews read the app and website by area and reported 71 findings. Claude lane leads reproduced each one and fixed what they confirmed, and a provider that did not build each fix reviewed it. About 105 commits, after `37548fc` up to `f13f4d2`, wait on local `master` for the next release. Nothing was pushed, built for release or submitted; the link service is still off.
+  - **What was fixed** (findings by id; commits are in `git log 37548fc..f13f4d2`):
+    - **Recordings:**
+      - A failed join at Amen keeps the parts, and the draft gets its recording back (AND-1).
+      - A kill during cleanup no longer replaces a whole recording with its last part (REC-4).
+      - A file that won't open is never deleted: on iOS it is kept aside and the rest is rebuilt; on Android every file is kept.
+      - "Listening" shows only once the microphone has started (REC-3).
+      - Review now opens a recovered draft on its own ring (REC-7).
+      - A recording is erased only once its blessing has words, and a failed or empty writing is retried (STORE-2, SPEECH-2).
+    - **Words:**
+      - Late words never write back an old title, ring or draft state (STORE-5).
+      - An undated entry reopened keeps its words (STORE-1).
+      - Android loop cutting keeps real words (SPEECH-4).
+      - The polish check refuses moved words and changed numbers, ordinals and signs (SPEECH-6).
+      - Spanish "este" as a direction stays (SPEECH-9).
+    - **Privacy:**
+      - Nothing of a blessing shows while locked: the after-Amen screen, the first-run preview, the recording's light and the lock cover to screen readers (REC-5, HOME-2, HOME-8, AND-3/STORE-4).
+      - Each shared file on Android has its own address (AND-2).
+      - A late link never goes out as another blessing (SHARE-1).
+      - The browser tab never holds a blessing's title (WEB-1).
+      - Release logs carry no ids, durations, counts, words or titles.
+      - The Android model download sends no device details (SPEECH-7).
+    - **Sharing:**
+      - The app never sends a blessing its own reader refuses (SHARE-8).
+      - iOS reads every file of a batch, and its Inbox sweep keeps files still to come (SHARE-9).
+      - A long emoji title can be sent as a file, or the app says it failed (SHARE-10).
+      - Stop survives a fast clock (SHARE-7).
+      - Removing a family member counts and removes only what it warned about (SHARE-3/HOME-3).
+      - A slow incoming link never takes over a recording (SHARE-5).
+    - **Website:**
+      - Storage failures answer 503 (WEB-2).
+      - A refused link spends nothing of the day's budget (WEB-3).
+      - A corrected link opens in the same tab (WEB-4).
+      - The landing page says Android is coming soon (WEB-8).
+      - The privacy page says a shared blessing carries its rough place inside the locked copy (WEB-7).
+    - **Spanish and layout:**
+      - The largest-text delete button and the long changes panel now fit (ES-2, ES-3).
+      - The wording after sending only a file is right (ES-5).
+      - Ring names in Your links follow the phone's language (ES-6).
+      - "Consultar" (ES-8).
+      - Agreement, singulars and "e" before i (ES-10–13, SHARE-11).
+      - The language buttons tell VoiceOver the chosen language (SPEECH-11).
+    - **Home and other:**
+      - The date bar no longer crashes at New Year (HOME-7).
+      - A moved undated draft is counted once (HOME-6).
+      - "For" follows a move, and a typed name is never changed (HOME-9).
+      - The screen reader's go-back closes an open sheet first (HOME-10).
+      - Android follows a language change while running (AND-7).
+      - "Open with" offers every `.blessing` name (AND-9).
+      - The model download stops looping on 416 (SPEECH-8).
+      - Phone check leaves a real recording alone (SPEECH-3).
+  - **Coordinator's rulings (open to change):**
+    - **While locked, after Amen:** the screen shows only "The recording is kept. Unlock to see it." / "La grabación está guardada. Desbloquea para verla." (rule 5).
+    - **A recording file that has bytes but won't open is never deleted.** It is kept aside, and everything readable is still recovered.
+    - **A shared or handed-over blessing still waiting for its words is unfinished:** it is not sent.
+  - **Lane leads' choices (open to change):**
+    - **Hand-over and removal:**
+      - Deleting after a hand-over is still allowed, and the warning names what the link did not carry.
+      - A blessing autosaved during its family member's removal survives on the person's own ring.
+    - **"For" names:** an auto-filled "For" name is remembered only while the app runs; after a relaunch it counts as typed.
+    - **Polish check:** it is deliberately strict, and may refuse a good mend rather than risk moved words.
+    - **Model download:** the User-Agent is "UponThyHead".
+  - **Proven:**
+    - Each fix has a test that fails before and passes after. Most tests drive the real home screen over a real SQLite store; others run on the iOS simulator, the Android emulator or the local website.
+    - **Website gate:** 111 tests, tsc, build, HTTP proof and the browser checks all pass.
+    - **App checkpoint at `614a05d`:** analyze clean, 1,025 of 1,025 tests.
+    - **Final app gate on `f13f4d2`:** see the final report in the coordinator's thread.
+  - **Not proven:**
+    - Anything on a real phone: a real call, a real full disk, a real kill, TalkBack and VoiceOver themselves, Play-installed or AirDrop/Mail file hand-offs, release-build logs.
+    - Android REC-4 on a device (the emulator's storage was full).
+  - **Left unfinished (patches outside the repo):**
+    - **Android:** the lock-cover focus and window gaps, a writer outlasting Amen, and rebuilding from readable parts. The review rated that routine broken.
+    - **Home:** a blessing kept during a review missing from the sky on some ways home, and the camera's aim.
+    - **iOS Inbox:** linked folders and file counts in the receive logs.
+  - **Known risks recorded:** see the lane reports. They include Replace mine then Finish while words are pending, removal reporting failure after it committed, and the sent-link record held in memory only.
+  - **Questions for Noah:**
+    - **ES-7:** a typed "Blessing"/"Bendición" title reads as untitled. Option A is a v11 migration; option B is to document it.
+    - **AND-4/SHARE-4:** whether Android, which cannot know a send happened, should still offer Keep/Delete.
+    - **SPEECH-5:** the older iOS recogniser can drop words across a pause, and choosing a rule needs a real voice on an older iPhone.
+    - **WEB-6:** Spanish website pages.
+    - **Location wording:** "Your location, once" on the privacy page and in the permission prompt.
+    - **Hand-over Delete:** what it guarantees across a relaunch.
+    - **The model download's User-Agent:** "UponThyHead" names the app to the model host.
+    - **The iOS receive logs:** whether they keep their file counts.
+    - **Android's per-app language picker.**
+    - **HOME-9:** remembering an auto-filled "For" across relaunches, which would need a migration.
+    - **Retrying:** whether a recording that never yields words is retried for ever.
+
 - **Each link is proven on its own, so turning the link service on is configuration, not a build (built from the coordinator's brief: the code-side items of "Before the link goes live").** Nothing is pushed or deployed. The live service is still off (503).
   - **What was built:**
     - **The service** (`8c095f3`, `2e48079`; `website/lib/links/proof.ts`, `service.ts`, `store.ts`, `app/api/b/`, `app/api/proof/challenge/`; contract in `website/PROTOCOL.md` §4–5):
