@@ -455,7 +455,7 @@ void main() {
       await pumpHome(t, h, transcriber: failing);
       expect(failing.asked, greaterThan(0), reason: 'the kept recording is given to the phone again');
       final row = (await t.runAsync(() => h.store.get(b.id)))!;
-      expect(row.wordsStatus, isNot(WordsStatus.later), reason: 'no longer kept for words that will not come');
+      expect(row.wordsStatus, WordsStatus.later, reason: 'still kept for its words: tried again at every launch');
       expect(file.existsSync(), isTrue, reason: 'no words: the recording still stays');
       await tap(t, 'read');
       await tap(t, 'read-edit');
@@ -805,6 +805,62 @@ void main() {
       expect(row.rawText, 'Their words.');
       expect(File(p.join(h.audioDir, mine.audio)).existsSync(), isTrue, reason: 'the recording is all there is of what my phone heard');
       expect(row.audio, mine.audio);
+    });
+
+    testWidgets('8-1: Replace mine, then Finish again while my recording is still being written: it is never erased under the received words', (t) async {
+      final h = homeFolder(t);
+      final words = HeldTranscriber();
+      final mine = await t.runAsync(() async {
+        final b = await _pendingDraft(h, 'replace-refinish', status: WordsStatus.later);
+        b.draft = false;
+        await h.store.update(b);
+        return b;
+      });
+      final theirs = Blessing(
+        id: mine!.id,
+        title: 'Their copy',
+        from: 'Dad',
+        utc: mine.utc,
+        utcOffset: Duration.zero,
+        place: samplePlace,
+        rawText: 'Their words.',
+        firstText: 'Their words.',
+        language: 'en',
+        draft: false,
+      );
+      await pumpHome(t, h, transcriber: words, share: _Share([IncomingFile(bytes: BlessingRecord.of(theirs).toFileBytes())]));
+      await tap(t, 'receive-replace');
+      await tap(t, 'read-edit');
+      await tap(t, 'review-done');
+      await tap(t, 'finish-confirm');
+      words.release('Words from my own recording.');
+      await settle(t);
+      final row = (await t.runAsync(() => h.store.get(mine.id)))!;
+      expect(row.rawText, 'Their words.');
+      expect(File(p.join(h.audioDir, mine.audio)).existsSync(), isTrue, reason: 'my phone\'s words were saved nowhere: the recording stays');
+      expect(row.audio, mine.audio);
+    });
+
+    testWidgets('8-2: a finished recording with no words keeps being tried, launch after launch, until words come', (t) async {
+      final h = homeFolder(t);
+      final b = await t.runAsync(() async {
+        final b = await _pendingDraft(h, 'keeps-trying', status: WordsStatus.later);
+        b.draft = false;
+        await h.store.update(b);
+        return b;
+      });
+      final failing = _FailingWords();
+      await pumpHome(t, h, transcriber: failing);
+      expect(failing.asked, 1);
+      expect((await t.runAsync(() => h.store.get(b!.id)))!.wordsStatus, WordsStatus.later);
+      await t.pumpWidget(const SizedBox());
+      final words = HeldTranscriber();
+      await pumpHome(t, h, transcriber: words);
+      expect(words.asked, [p.join(h.audioDir, b!.audio)], reason: 'tried again at the next launch');
+      words.release('At last.');
+      await settle(t);
+      final row = (await t.runAsync(() => h.store.get(b.id)))!;
+      expect((row.rawText, row.audio), ('At last.', ''));
     });
 
     testWidgets('S-1: Done with nothing in the box keeps the recording, and says so', (t) async {

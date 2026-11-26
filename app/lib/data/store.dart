@@ -483,10 +483,17 @@ class SqliteBlessingStore implements BlessingStore {
       // empty as the screens judge it (Dart's trim: line breaks and tabs too, not only spaces)
       final raw = r['raw_text'] as String, first = r['first_text'] as String, audio = r['audio'] as String;
       final text = raw.trim().isEmpty ? words : raw;
-      final letGo = kept && r['draft'] == 0 && status != WordsStatus.later && words.trim().isNotEmpty ? audio : '';
+      // the phone's words are kept only where a place is empty: the words, else the first writing
+      final saved = words.trim().isNotEmpty && (raw.trim().isEmpty || first.isEmpty);
+      final finished = r['draft'] == 0;
+      // the recording goes only once the phone's own words from it are saved (a received copy that
+      // filled both places leaves them nowhere: the recording stays)
+      final letGo = kept && finished && status != WordsStatus.later && saved ? audio : '';
+      // finished, kept for its words, and still none: it waits on, tried again at every launch
+      final state = kept && finished && text.trim().isEmpty ? WordsStatus.later : status;
       _db.execute(
         'UPDATE blessings SET raw_text = ?, first_text = ?, words_state = ?, audio = ?, updated_at_ms = ? WHERE id = ?',
-        [text, first.isEmpty ? words : first, status.code, letGo.isEmpty ? audio : '', DateTime.now().toUtc().millisecondsSinceEpoch, id],
+        [text, first.isEmpty ? words : first, state.code, letGo.isEmpty ? audio : '', DateTime.now().toUtc().millisecondsSinceEpoch, id],
       );
       return letGo;
     });
@@ -543,10 +550,16 @@ class SqliteBlessingStore implements BlessingStore {
       _deleteLeftNow(r['id'] as String, (n) => n.contains('.recording.json'));
       _deleteAside(r['id'] as String);
     }
+    // a file that cannot be deleted is never taken for a removal that did not happen (the next
+    // launch's tidy removes it)
     for (final r in rows) {
-      await _deleteFile(r['audio'] as String);
-      await _deleteParts(r['id'] as String);
+      try {
+        await _deleteFile(r['audio'] as String);
+        await _deleteParts(r['id'] as String);
+      } catch (_) {}
     }
+    // a page saved while the files went, still naming them: on the person's own ring
+    _db.execute("UPDATE blessings SET person_id = '' WHERE person_id = ?", [id]);
   }
 
   @override

@@ -731,10 +731,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       // then every copy here, before anything (a page's autosave) can save one over the row; then
       // the file
       final gone = await _store.writeWords(id, words: words, status: status);
+      // finished, kept for its words, and still none: it waits on, as the store has it
+      final waits = keepsRecording(before) && !before.draft && before.rawText.trim().isEmpty && words.trim().isEmpty;
       for (final b in _copiesOf(id)) {
         if (b.rawText.trim().isEmpty) b.rawText = words;
         if (b.firstText.isEmpty) b.firstText = words;
-        b.wordsStatus = status;
+        b.wordsStatus = waits ? WordsStatus.later : status;
         if (gone.isNotEmpty) b.audio = '';
       }
       if (gone.isNotEmpty) await _store.deleteAudioFile(gone);
@@ -1259,7 +1261,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       WordsStatus.unavailable => WordsState.unavailable,
       WordsStatus.failed => WordsState.failed,
       // the iPhone has no download: a recording kept for its words is having them written
-      WordsStatus.later => Phone.android ? WordsState.later : (_audioOf(b) != null && b.rawText.trim().isEmpty ? WordsState.writing : WordsState.failed),
+      WordsStatus.later => Phone.android ? WordsState.later : WordsState.failed,
       // still to be written this launch when its audio is here
       WordsStatus.pending => _audioOf(b) != null && b.rawText.trim().isEmpty ? WordsState.writing : WordsState.failed,
     };
@@ -2454,7 +2456,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // being stopped stays, on the person's own ring; every copy of one held here names no one now,
     // before anything is awaited, so a page's autosave during the removal never moves it back
     final counted = {for (final b in theirs) b.id};
-    final kept = [for (final b in _held()) if (b.personId == p.id && !counted.contains(b.id)) b];
+    // every copy naming them names no one before anything is awaited (one counted is removed; one
+    // not counted is kept on the person's own ring), so no page's save during the removal moves one
+    // back; all are theirs again if the store refuses the removal
+    final kept = [for (final b in _held()) if (b.personId == p.id) b];
     for (final b in kept) {
       b.personId = '';
     }
