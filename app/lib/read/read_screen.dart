@@ -268,7 +268,8 @@ class ReadLayerState extends State<ReadLayer> with SingleTickerProviderStateMixi
         live = await widget.liveLinks?.call(b) ?? 0;
       } catch (_) {}
     }
-    if (!mounted) return;
+    // the page went while its links were looked up: no sheet is put up behind it
+    if (!mounted || !widget.on) return;
     setState(() {
       _live = live;
       _deleteNote = null;
@@ -295,7 +296,8 @@ class ReadLayerState extends State<ReadLayer> with SingleTickerProviderStateMixi
     if (!completed) return;
     await widget.onSent?.call(b);
     // one passed along: keep a copy, or let it go now
-    if (mounted && b.ownership == Ownership.passingOn && identical(b, widget.blessing)) {
+    // (recorded whatever happened; asked only while the page is still here)
+    if (mounted && widget.on && b.ownership == Ownership.passingOn && identical(b, widget.blessing)) {
       setState(() {
         _sentFile = file;
         _sentSheet = true;
@@ -433,7 +435,8 @@ class ReadLayerState extends State<ReadLayer> with SingleTickerProviderStateMixi
           Positioned.fill(
             child: ShareSheet(
               palette: p,
-              on: _sharing && b != null && !b.draft,
+              // only while this page is: a page faded out never holds a sheet up (Sheet.anyUp)
+              on: widget.on && _sharing && b != null && !b.draft,
               blessing: b,
               share: widget.share!,
               links: widget.links,
@@ -446,14 +449,16 @@ class ReadLayerState extends State<ReadLayer> with SingleTickerProviderStateMixi
               },
               onYourLinks: widget.onYourLinks,
               // the file failed: open the sheet again to say so, so back and leaving the page close it
-              onFileFailed: () => setState(() => _sharing = true),
+              onFileFailed: () {
+                if (widget.on) setState(() => _sharing = true);
+              },
             ),
           ),
         // sent, and passed along: keep a copy here, or delete it (its link, or the file sent, stays)
         Positioned.fill(
           child: ConfirmSheet(
             palette: p,
-            on: _sentSheet && !_deleting,
+            on: widget.on && _sentSheet && !_deleting,
             barrier: true,
             title: Strings.sentTitle,
             body: Strings.sentBody,
@@ -471,7 +476,7 @@ class ReadLayerState extends State<ReadLayer> with SingleTickerProviderStateMixi
         Positioned.fill(
           child: ConfirmSheet(
             palette: p,
-            on: _deleting,
+            on: widget.on && _deleting,
             barrier: true,
             title: Strings.deleteTitle,
             body: _passing ? Strings.passingDeleteBody : (_live > 0 ? Strings.deleteLiveBody : Strings.deleteBody),

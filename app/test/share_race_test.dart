@@ -15,11 +15,13 @@ import 'package:upon_thy_head/data/sent_link.dart';
 import 'package:upon_thy_head/data/store.dart';
 import 'package:upon_thy_head/people/hand_over_sheet.dart';
 import 'package:upon_thy_head/people/person.dart';
+import 'package:upon_thy_head/read/read_screen.dart';
 import 'package:upon_thy_head/share/link_crypto.dart';
 import 'package:upon_thy_head/share/link_service.dart';
 import 'package:upon_thy_head/share/links.dart';
 import 'package:upon_thy_head/share/share.dart';
 import 'package:upon_thy_head/share/share_sheet.dart';
+import 'package:upon_thy_head/sky/placement.dart';
 import 'package:upon_thy_head/strings.dart';
 import 'package:upon_thy_head/theme.dart';
 import 'package:upon_thy_head/widgets/sheet.dart';
@@ -283,6 +285,82 @@ void main() {
       expect(t.takeException(), isNull);
     });
   });
+
+  // the reading page itself: an answer that comes after the page has gone (a file arriving takes the
+  // person to the sky) never puts a sheet up behind it
+  group('the reading page gone before the answer', () {
+    testWidgets('a file that fails after the page went: no sheet is up', (t) async {
+      final share = _LateFile();
+      await _show(t, _ReadHost(share: share));
+      final host = t.state<_ReadHostState>(find.byType(_ReadHost));
+      t.state<ReadLayerState>(find.byType(ReadLayer)).debugShare();
+      await t.pump(const Duration(milliseconds: 400));
+      await t.tap(find.byKey(const Key('share-send')));
+      await t.pump();
+      await t.tap(find.byKey(const Key('share-file')));
+      await t.pump(const Duration(milliseconds: 400));
+      host.leave();
+      await t.pump(const Duration(milliseconds: 400));
+      share.gate.completeError(PlatformException(code: 'file'));
+      await t.pump(const Duration(milliseconds: 400));
+      expect(Sheet.anyUp, isFalse, reason: 'the share sheet came back behind a page that is gone');
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('Delete whose link count comes after the page went: no sheet is up', (t) async {
+      final count = Completer<int>();
+      await _show(t, _ReadHost(share: NoShareApi(), liveLinks: (_) => count.future));
+      final host = t.state<_ReadHostState>(find.byType(_ReadHost));
+      await t.ensureVisible(find.byKey(const Key('read-delete')));
+      await t.tap(find.byKey(const Key('read-delete')));
+      await t.pump();
+      host.leave();
+      await t.pump(const Duration(milliseconds: 400));
+      count.complete(0);
+      await t.pump(const Duration(milliseconds: 400));
+      expect(Sheet.anyUp, isFalse, reason: 'the delete question came up behind a page that is gone');
+      expect(t.takeException(), isNull);
+    });
+  });
+}
+
+class _ReadHost extends StatefulWidget {
+  const _ReadHost({required this.share, this.liveLinks});
+  final ShareApi share;
+  final Future<int> Function(Blessing b)? liveLinks;
+
+  @override
+  State<_ReadHost> createState() => _ReadHostState();
+}
+
+class _ReadHostState extends State<_ReadHost> {
+  bool on = true;
+  final blessing = sampleBlessings().firstWhere((b) => b.id == 'surgery')..draft = false;
+
+  void leave() => setState(() => on = false);
+
+  @override
+  Widget build(BuildContext context) => ReadLayer(
+        palette: _p,
+        blessing: blessing,
+        placement: const OverheadPlacement(),
+        on: on,
+        onBack: () {},
+        onReview: () {},
+        onDelete: () async => false,
+        share: widget.share,
+        liveLinks: widget.liveLinks,
+      );
+}
+
+/// "Send as a file" whose answer the test gives.
+class _LateFile extends NoShareApi {
+  final gate = Completer<bool>();
+  @override
+  Future<bool> file(String fileName, Uint8List bytes, String title) {
+    calls.add('file');
+    return gate.future;
+  }
 }
 
 Future<void> _show(WidgetTester t, Widget page) async {
