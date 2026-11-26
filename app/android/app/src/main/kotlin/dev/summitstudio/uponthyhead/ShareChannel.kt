@@ -143,8 +143,10 @@ object ShareChannel {
                 }
                 "debugShowing" -> result.success(showing)
                 "debugPaper" -> result.success(if (SharedPdf.usesLetter()) "letter" else "a4")
-                "debugItems" -> result.success(lastItems)
-                "debugReceivedLeft" -> result.success(
+                // tests only: a shared file's name and the files left hold a blessing's title; a
+                // release build does not answer
+                "debugItems" -> if (debuggable(context)) result.success(lastItems) else result.notImplemented()
+                "debugReceivedLeft" -> if (!debuggable(context)) result.notImplemented() else result.success(
                     context.filesDir.parentFile?.walkTopDown()?.filter { it.isFile && it.name.endsWith(".blessing", true) }
                         ?.map { it.path }?.toList() ?: emptyList<String>(),
                 )
