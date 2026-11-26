@@ -163,7 +163,7 @@ void main() {
         Strings.use(lang);
         final handle = t.ensureSemantics();
         final share = _ThrowingFile();
-        await _show(t, _ShareHost(share: share, links: null, onSent: (_, _) {}));
+        await _show(t, _ShareHost(share: share, links: null, onSent: (_, _) {}, reopens: true));
         await t.tap(find.byKey(const Key('share-send')));
         await t.pump();
         await t.tap(find.byKey(const Key('share-file')));
@@ -188,7 +188,7 @@ void main() {
       final was = debugPrint;
       debugPrint = (String? m, {int? wrapWidth}) => logs.add(m ?? '');
       final share = _ThrowingFile(message: 'The file “Comfort before surgery, March 3, 2026.blessing” couldn’t be saved.');
-      await _show(t, _ShareHost(share: share, links: null, onSent: (_, _) {}));
+      await _show(t, _ShareHost(share: share, links: null, onSent: (_, _) {}, reopens: true));
       await t.tap(find.byKey(const Key('share-send')));
       await t.pump();
       await t.tap(find.byKey(const Key('share-file')));
@@ -203,7 +203,7 @@ void main() {
 
     testWidgets('as text from the returned sheet: the returned sheet goes', (t) async {
       final share = _ThrowingFile();
-      await _show(t, _ShareHost(share: share, links: null, onSent: (_, _) {}));
+      await _show(t, _ShareHost(share: share, links: null, onSent: (_, _) {}, reopens: true));
       await t.tap(find.byKey(const Key('share-send')));
       await t.pump();
       await t.tap(find.byKey(const Key('share-file')));
@@ -241,6 +241,31 @@ void main() {
       expect(find.byKey(const Key('share-send')), findsOneWidget);
       expect(t.takeException(), isNull);
     });
+
+    // a hidden share sheet must never count as up: the edge swipe back and the screen reader's go
+    // back (Sheet.dismissTop) then act on the sheet in front, a Receive sheet here
+    for (final reopens in [false, true]) {
+      testWidgets('a failed file, then the page left and a Receive sheet up: go back closes Receive, and nothing stays up (host ${reopens ? 'reopens' : 'does not reopen'})', (t) async {
+        final share = _ThrowingFile();
+        await _show(t, _PageHost(share: share, reopens: reopens));
+        final page = t.state<_PageHostState>(find.byType(_PageHost));
+        await t.tap(find.byKey(const Key('share-send')));
+        await t.pump();
+        await t.tap(find.byKey(const Key('share-file')));
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 400));
+        // the reading page goes (a file arriving takes the person to the sky), and Receive rises
+        page.leave();
+        await t.pump(const Duration(milliseconds: 400));
+        page.receive();
+        await t.pump(const Duration(milliseconds: 400));
+        Sheet.dismissTop();
+        await t.pump(const Duration(milliseconds: 400));
+        expect(page.receiving, isFalse, reason: 'the sheet in front closed');
+        expect(Sheet.anyUp, isFalse, reason: 'the hidden share sheet does not count as up');
+        expect(t.takeException(), isNull);
+      });
+    }
 
     testWidgets('cancelling the system sheet leaves this one closed', (t) async {
       final share = NoShareApi()..completes = false;
@@ -311,6 +336,57 @@ class _ShareHostState extends State<_ShareHost> {
         onSent: widget.onSent,
         onFileFailed: widget.reopens ? () => setState(() => on = true) : null,
       );
+}
+
+/// The reading page as the app has it: its share sheet, which it closes when the page goes (it is
+/// faded out, still built), and a Receive sheet in front of it.
+class _PageHost extends StatefulWidget {
+  const _PageHost({required this.share, required this.reopens});
+  final ShareApi share;
+  final bool reopens;
+
+  @override
+  State<_PageHost> createState() => _PageHostState();
+}
+
+class _PageHostState extends State<_PageHost> {
+  bool sharing = true, shown = true, receiving = false;
+  final blessing = sampleBlessings().firstWhere((b) => b.id == 'surgery');
+
+  void leave() => setState(() => shown = sharing = false);
+  void receive() => setState(() => receiving = true);
+
+  @override
+  Widget build(BuildContext context) => Stack(children: [
+        Positioned.fill(
+          child: IgnorePointer(
+            ignoring: !shown,
+            child: Opacity(
+              opacity: shown ? 1 : 0,
+              child: ShareSheet(
+                palette: _p,
+                on: sharing,
+                blessing: blessing,
+                share: widget.share,
+                links: null,
+                onClose: () => setState(() => sharing = false),
+                onSent: (_, _) {},
+                onFileFailed: widget.reopens ? () => setState(() => sharing = true) : null,
+              ),
+            ),
+          ),
+        ),
+        Positioned.fill(
+          child: Sheet(
+            palette: _p,
+            on: receiving,
+            barrier: true,
+            label: 'Receive',
+            onDismiss: () => setState(() => receiving = false),
+            child: const SizedBox(height: 120),
+          ),
+        ),
+      ]);
 }
 
 class _HandHost extends StatefulWidget {

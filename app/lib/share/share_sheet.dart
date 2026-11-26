@@ -57,7 +57,7 @@ class ShareSheet extends StatefulWidget {
 
   /// A file the phone could not send: the host opens the sheet again, which then shows why, with
   /// the file button, and closes as any sheet does (back, a swipe, leaving the page). Without one,
-  /// the sheet comes back by itself until it is dismissed.
+  /// the failure is only announced to a screen reader: the sheet never shows itself.
   final VoidCallback? onFileFailed;
 
   @override
@@ -272,8 +272,9 @@ class ShareSheetState extends State<ShareSheet> {
     );
     return Sheet(
       palette: p,
-      // a file the phone refused comes back on its own; with no blessing (locked) it stays hidden
-      on: (widget.on || (_fileFailed && widget.onFileFailed == null)) && b != null,
+      // up only while the host has it on: a sheet it has hidden (the page gone) never counts as up
+      // for the edge swipe back or a screen reader's go back (Sheet.anyUp, Sheet.dismissTop)
+      on: widget.on && b != null,
       barrier: true,
       label: Strings.shareTitle,
       panelKey: const Key('share-sheet'),
