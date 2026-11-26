@@ -48,15 +48,18 @@ class ModelCheck {
     // replaces elsewhere is refused too; the words then stay as spoken. Never
     // words that sound the same: "your" and "you're" mended both ways round in
     // one piece is two mends.
-    final replaced = <String>{};
+    // replaced by a word that sounds the same: moved only for a change that is not itself one of
+    // those ("light" put in for "right" while "right" becomes "rite")
+    final replaced = <String>{}, soundReplaced = <String>{};
+    bool sounds(String x, String y) => homophones[lang]!.any((set) => set.contains(x) && set.contains(y));
     for (final o in ops) {
       // a spoken word the answer leaves out may be the one it moved ("sight" taken from the end and
       // put in for "light")
       if (o.kind == _Op.removed && o.i >= 0 && o.i < a.length) replaced.add(_fold(a[o.i].text));
       if (o.kind != _Op.swap) continue;
       final from = _fold(a[o.i].text), to = _fold(b[o.j].text);
-      if (from == to || homophones[lang]!.any((set) => set.contains(from) && set.contains(to))) continue;
-      replaced.add(from);
+      if (from == to) continue;
+      (sounds(from, to) ? soundReplaced : replaced).add(from);
     }
     for (var k = 0; k < ops.length; k++) {
       final o = ops[k];
@@ -68,7 +71,8 @@ class ModelCheck {
           pair[o.i] = o.j;
           final before = o.i == 0 ? null : spoken.substring(a[o.i - 1].end, a[o.i].start);
           final to = _fold(b[o.j].text);
-          final moved = to != _fold(a[o.i].text) && replaced.contains(to);
+          final from = _fold(a[o.i].text);
+          final moved = to != from && (replaced.contains(to) || soundReplaced.contains(to) && !sounds(from, to));
           if (!moved && _swapOk(a[o.i].text, b[o.j].text, lang, nameSet, before)) {
             word[o.i] = b[o.j].text;
           } else {
@@ -99,8 +103,8 @@ class ModelCheck {
       final was = spokenGap(i);
       final now = suggestedGap(i);
       if (now == null) continue;
-      // nor is a sign before a number: "-5" is not "5"
-      final sign = RegExp(r'[-−+±]$');
+      // nor is a sign or a point right before a number: "-5" is not "5", nor "-.5" or ".5" "5"
+      final sign = RegExp(r'[-−+±.,]$');
       if (i + 1 < a.length && isNumber(a[i + 1].text) && (sign.hasMatch(was) || sign.hasMatch(now))) continue;
       final g = _gapOk(was, now, edge: i < 0 || i + 1 >= a.length);
       if (g != null && g != was) gap[i + 1] = g;

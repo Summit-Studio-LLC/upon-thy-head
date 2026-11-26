@@ -196,6 +196,12 @@ void main() {
       expect(r, s);
     });
 
+    test('a rotation through a word that sounds the same is refused', () {
+      const s = 'I bless you with light in your home and right in your work and rite in your heart.';
+      final r = applied(s, check(s, 'I bless you with right in your home and rite in your work and light in your heart.'));
+      expect(r, s);
+    });
+
     test('a rotation of words is refused, even when only one of its changes would pass alone', () {
       const s = 'I bless you with light in your home and sight in your work and comfort in your heart.';
       final r = applied(s, check(s, 'I bless you with sight in your home and comfort in your work and light in your heart.'));
@@ -227,6 +233,7 @@ void main() {
         ('Chapter II tells of your faith in the years ahead.', 'Chapter III tells of your faith in the years ahead.', 'en'),
         ('Your strength will grow 3.5 percent each year ahead.', 'Your strength will grow 3–5 percent each year ahead.', 'en'),
         ('The cold will be -5 degrees this winter ahead.', 'The cold will be 5 degrees this winter ahead.', 'en'),
+        ('The cold will be -.5 degrees this winter ahead.', 'The cold will be .5 degrees this winter ahead.', 'en'),
         ('Celebrarás tu sesentésimo cumpleaños con tu familia.', 'Celebrarás tu setentésimo cumpleaños con tu familia.', 'es'),
       ]) {
         expect(applied(s, check(s, m, lang: lang)), s, reason: m);
