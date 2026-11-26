@@ -276,16 +276,19 @@ class ModelStore(private val context: Context, private val changed: (Map<String,
         state = "checking"
         send(spec, true)
         val sha = sha256(part)
-        // cancelled while checking, and started again: the piece is the new download's now
-        if (thread !== Thread.currentThread()) throw InterruptedException()
-        if (part.length() != spec.bytes || !sha.equals(spec.sha256, ignoreCase = true)) {
-            part.delete()
+        // Under the lock download() and cancel() hold, so a cancel cannot come between the check and
+        // the files: cancelled while checking, and started again, the piece is the new download's.
+        synchronized(this) {
+            if (thread !== Thread.currentThread()) throw InterruptedException()
+            if (part.length() != spec.bytes || !sha.equals(spec.sha256, ignoreCase = true)) {
+                part.delete()
+                prefs.edit().clear().apply()
+                throw ChecksumException("${part.length()} bytes, SHA-256 $sha; expected ${spec.bytes}, ${spec.sha256}")
+            }
+            if (!part.renameTo(file(spec))) throw IOException("could not put the model in place")
             prefs.edit().clear().apply()
-            throw ChecksumException("${part.length()} bytes, SHA-256 $sha; expected ${spec.bytes}, ${spec.sha256}")
+            state = "ready"
         }
-        if (!part.renameTo(file(spec))) throw IOException("could not put the model in place")
-        prefs.edit().clear().apply()
-        state = "ready"
         Log.i(TAG, "the model is here and checked (${spec.name}, ${spec.bytes} bytes)")
         return true
     }
