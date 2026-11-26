@@ -607,6 +607,51 @@ void main() {
       expect(ids, contains('kept-1'), reason: 'the blessing kept while locked is not in the sky');
     });
 
+    testWidgets('3: Keep ending during a recording\'s review: the blessing is in the sky back home', (t) async {
+      final f = folder(t);
+      final asker = HeldAsker();
+      final api = RefusingLock();
+      final lock = AppLock(api: api);
+      await pumpHome(t, f, lock: lock, asker: asker, share: QueuedShare([IncomingFile(bytes: BlessingRecord.of(draftOf('kept-3')..draft = false).toFileBytes())]), firstRun: true);
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 600)));
+      await settle(t);
+      if (find.byKey(const Key('opening')).evaluate().isNotEmpty) await tap(t, 'opening');
+      await settle(t, frames: 30);
+      await tap(t, 'shared-continue');
+      await settle(t, frames: 30);
+      await tap(t, 'preview-keep');
+      // locked while Face ID is asked; a recording from the locked sky
+      await t.runAsync(() => api.active!(const Duration(seconds: 61), true));
+      await settle(t);
+      expect(lock.locked, isTrue);
+      await tap(t, 'new');
+      await t.runAsync(() => session(t).checkPermissions(ask: false));
+      await settle(t);
+      await tap(t, 'begin');
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10600)));
+      await t.pump(const Duration(milliseconds: 50));
+      final g = await t.startGesture(t.getCenter(find.byKey(const Key('hold'))));
+      for (var i = 0; i < 24; i++) {
+        await t.pump(const Duration(milliseconds: 50));
+      }
+      await g.up();
+      await settle(t, frames: 60);
+      // Review now unlocks; Keep ends with the review in front
+      api.answer = true;
+      await tap(t, 'review-now');
+      await settle(t, frames: 40);
+      expect(lock.locked, isFalse);
+      expect(find.byKey(const Key('review-back')).hitTestable(), findsOneWidget, reason: 'the recording\'s review is not in front');
+      asker.gate.complete();
+      await settle(t, frames: 60);
+      expect(await t.runAsync(() => f.store.get('kept-3')), isNotNull, reason: 'kept');
+      expect(find.byKey(const Key('review-back')).hitTestable(), findsOneWidget, reason: 'Keep took the review away');
+      await tap(t, 'review-back');
+      await settle(t, frames: 60);
+      final ids = t.widget<SkyWidget>(find.byKey(const Key('sky'))).engine.blessings.map((b) => b.id);
+      expect(ids, contains('kept-3'), reason: 'the blessing kept during the review is not in the sky');
+    });
+
     testWidgets('4: Keep when the settings cannot be written: kept, and the preview goes', (t) async {
       final f = folder(t);
       await pumpHome(t, f, lock: AppLock(api: NoLockApi(), startUnlocked: true), share: QueuedShare([IncomingFile(bytes: BlessingRecord.of(draftOf('kept-2')..draft = false).toFileBytes())]), firstRun: true);

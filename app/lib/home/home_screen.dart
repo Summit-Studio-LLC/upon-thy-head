@@ -1292,7 +1292,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _showNow();
         _stage = Stage.home;
       });
+      if (_ringStale) unawaited(_readRingAgain());
     }
+  }
+
+  /// Something was kept on this ring while a page was in front ([_keepShared]): the sky is read
+  /// again, the light in focus staying in focus.
+  bool _ringStale = false;
+
+  Future<void> _readRingAgain() async {
+    _ringStale = false;
+    await _reloadFamily();
+    if (!mounted || _locked || _stage != Stage.home) return;
+    final list = _family.on(_ring);
+    final was = _blessings.isEmpty ? null : _blessings[_engine.focus.clamp(0, _blessings.length - 1)].id;
+    final i = list.indexWhere((x) => x.id == was);
+    _setBlessings(list, focus: i >= 0 ? i : list.length - 1);
+    setState(_showNow);
   }
 
   /// Done (and Finish, when there was a recording): no longer a draft, the recording erased from
@@ -2240,7 +2256,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _go(Onboard.none);
     // its reading page only on home: Keep can end with a recording's review in front (begun while
     // locked, Review now unlocking)
-    if (!_locked && _stage != Stage.home) return _reloadFamily();
+    if (!_locked && _stage != Stage.home) {
+      // the sky is read again on the way home, so it holds what was kept
+      _ringStale = true;
+      return _reloadFamily();
+    }
     await _openReceived(b.id);
   }
 
