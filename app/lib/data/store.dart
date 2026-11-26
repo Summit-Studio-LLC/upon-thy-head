@@ -523,10 +523,6 @@ class SqliteBlessingStore implements BlessingStore {
   Future<void> removePerson(String id, {Set<String>? only}) async {
     // never the person's own ring, whatever is asked
     if (id.isEmpty) return;
-    // their recording notes first, so a close part way never rebuilds one from its note
-    for (final r in _db.select('SELECT id FROM blessings WHERE person_id = ?', [id])) {
-      if (only == null || only.contains(r['id'])) await _deleteNote(r['id'] as String);
-    }
     // what is theirs is read again inside the one write, with nothing awaited between: a blessing
     // put on their ring meanwhile is kept (on the person's own ring, with [only]); one counted but
     // moved away meanwhile is not theirs any more, and is left as it is, recording and all
@@ -540,6 +536,12 @@ class SqliteBlessingStore implements BlessingStore {
       _db.execute('DELETE FROM people WHERE id = ?', [id]);
       return gone;
     });
+    // then the recording notes of exactly those removed, with nothing awaited since the write: one
+    // that moved away keeps its note, so recordings still in parts are still joined into it (a close
+    // in between leaves a note that rebuilds a removed one as a draft: nothing is lost)
+    for (final r in rows) {
+      _deleteLeftNow(r['id'] as String, (n) => n.contains('.recording.json'));
+    }
     for (final r in rows) {
       await _deleteFile(r['audio'] as String);
       await _deleteParts(r['id'] as String);
@@ -561,6 +563,19 @@ class SqliteBlessingStore implements BlessingStore {
   Future<void> _deleteNote(String id) => _deleteLeft(id, (n) => n.contains('.recording.json'));
 
   Future<void> _deleteParts(String id) => _deleteLeft(id, (n) => n.endsWith('.aac'));
+
+  void _deleteLeftNow(String id, bool Function(String name) which) {
+    final dir = audioDir == null ? null : Directory(audioDir!);
+    if (dir == null || !dir.existsSync()) return;
+    for (final e in dir.listSync()) {
+      final n = p.basename(e.path);
+      if (e is File && n.startsWith('$id.') && which(n)) {
+        try {
+          e.deleteSync();
+        } on FileSystemException catch (_) {}
+      }
+    }
+  }
 
   Future<void> _deleteLeft(String id, bool Function(String name) which) async {
     final dir = audioDir == null ? null : Directory(audioDir!);

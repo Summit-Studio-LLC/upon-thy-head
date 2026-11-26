@@ -216,6 +216,9 @@ class ReviewLayerState extends State<ReviewLayer> with WidgetsBindingObserver {
     }
   }
 
+  /// The recording loaded again (Finish put it away, and the store refused the Finish).
+  void reloadAudio() => unawaited(_loadAudio());
+
   /// Words written late (tried again at launch or as the page opened) go into the empty box.
   void wordsArrived() {
     final b = _b;

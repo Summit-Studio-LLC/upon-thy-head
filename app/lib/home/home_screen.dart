@@ -1315,12 +1315,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // and the next launch removes it)
     final name = keepsRecording(b) ? '' : b.audio;
     if (name.isNotEmpty) b.audio = '';
-    var saved = false, refused = false;
+    var saved = false, refused = false, gone = false;
     try {
       await _store.update(b);
       saved = true;
     } on StateError {
-      // deleted meanwhile
+      // deleted meanwhile (its family member removed): nothing to finish, and no page for it
+      gone = true;
     } catch (e) {
       refused = true;
       // not saved (the store could not take it): the blessing stays as it was, a draft with its
@@ -1343,8 +1344,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
     }
     if (mounted) setState(() {});
-    // refused: not finished, so the page stays, its Done still there to try again
-    if (!mounted || refused) return;
+    if (!mounted) return;
+    if (gone) return _toHome();
+    // refused: not finished, so the page stays, its Done still there to try again, and its
+    // recording loaded again to listen to (Finish had put it away)
+    if (refused) return _reviewKey.currentState?.reloadAudio();
     if (arriving) return _entryArrives(b);
     if (identical(b, _aside) && _reviewFrom == Stage.home) _readFrom = Stage.home;
     _skyFor(SkyView.read);
@@ -1825,6 +1829,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         // blessing as it was given. A draft with its recording stays a draft, so its review page
         // (with the recording to listen to) is still the way to finish it; Done erases the
         // recording then, as for any draft. Without a recording it is finished now.
+        // a words write that let its recording go just now has put every copy here right at once,
+        // before deleting the file: the recording as those copies have it
+        for (final c in _copiesOf(mine.id)) {
+          if (c.audio.isEmpty) mine.audio = '';
+          mine.wordsStatus = c.wordsStatus;
+          break;
+        }
         if (_audioOf(mine) == null) mine.draft = false;
         await _store.update(mine);
         // its words written and its recording let go just then: the name of a file that is gone is
@@ -2396,8 +2407,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
     }
     // only what was counted when it was confirmed: a blessing put on their ring while the links were
-    // being stopped stays, on the person's own ring
-    await _store.removePerson(p.id, only: {for (final b in theirs) b.id});
+    // being stopped stays, on the person's own ring; every copy of one held here names no one now,
+    // before anything is awaited, so a page's autosave during the removal never moves it back
+    final counted = {for (final b in theirs) b.id};
+    for (final b in [..._blessings, ..._passing, ?_reviewing, ?_aside, ?_changing, ?_session.draft]) {
+      if (b.personId == p.id && !counted.contains(b.id)) b.personId = '';
+    }
+    await _store.removePerson(p.id, only: counted);
     // any copy held here still naming them (a page left open on one put on their ring meanwhile,
     // which the store kept on the person's own ring) names no one, so a save never moves it back
     for (final b in [..._blessings, ..._passing, ?_reviewing, ?_aside, ?_changing, ?_session.draft]) {

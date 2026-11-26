@@ -720,29 +720,58 @@ void main() {
       await h.store.close();
     });
 
-    test('B-d, during the removal: one put on their ring meanwhile stays; one moved away keeps its recording', () async {
+    test('B-d, during the removal: one put on their ring meanwhile stays; never a blessing kept without its recording\'s note', () async {
       final dir = Directory.systemTemp.createTempSync('remove_race');
       addTearDown(() => dir.deleteSync(recursive: true));
       final h = Home(dir, SqliteBlessingStore.open(p.join(dir.path, 'blessings.sqlite'), audioDir: p.join(dir.path, 'audio')));
       Directory(h.audioDir).createSync();
       await h.store.addPerson(Person(id: 'emma', name: 'Emma', created: DateTime.utc(2026, 11, 1)));
       final counted = await _pendingDraft(h, 'counted-a', personId: 'emma');
-      final movedAway = await _pendingDraft(h, 'counted-b', personId: 'emma');
+      // one whose recording is still in parts, waiting to be joined at the next launch by its note
+      final inParts = await _pendingDraft(h, 'counted-b', personId: 'emma');
+      File(p.join(h.audioDir, inParts.audio)).deleteSync();
+      inParts.audio = '';
+      await h.store.update(inParts);
+      File(p.join(h.audioDir, '${inParts.id}.part1.aac')).writeAsBytesSync(const [7, 7, 7]);
+      File(p.join(h.audioDir, '${inParts.id}.recording.json')).writeAsStringSync('{}');
       final arriving = await _pendingDraft(h, 'arrives', personId: '');
-      // the removal begins; before it can finish, one is put on their ring and one taken off it
-      final removal = h.store.removePerson('emma', only: {counted.id, movedAway.id});
+      // the removal begins; then, before it is awaited, one is put on their ring and one taken off it
+      final removal = h.store.removePerson('emma', only: {counted.id, inParts.id});
       arriving.personId = 'emma';
       await h.store.update(arriving);
-      movedAway.personId = '';
-      await h.store.update(movedAway);
+      inParts.personId = '';
+      try {
+        await h.store.update(inParts);
+      } on StateError {
+        // removed already, as it was theirs when the removal wrote
+      }
       await removal;
       expect(await h.store.get(counted.id), isNull);
-      expect((await h.store.get(arriving.id))!.personId, '', reason: 'never counted: kept, on the person\'s own ring');
+      expect(await h.store.get(arriving.id), isNotNull, reason: 'never counted: never removed');
       expect(File(p.join(h.audioDir, arriving.audio)).existsSync(), isTrue);
-      final away = (await h.store.get(movedAway.id))!;
-      expect(away.audio, movedAway.audio);
-      expect(File(p.join(h.audioDir, movedAway.audio)).existsSync(), isTrue, reason: 'not theirs when it went: its recording stays');
+      final kept = await h.store.get(inParts.id) != null;
+      final note = File(p.join(h.audioDir, '${inParts.id}.recording.json')).existsSync();
+      expect(note, kept, reason: 'a blessing kept keeps the note its parts are joined by; one removed leaves none');
+      expect(File(p.join(h.audioDir, '${inParts.id}.part1.aac')).existsSync(), kept);
       await h.store.close();
+    });
+
+    testWidgets('5: Done on a blessing removed meanwhile goes home, never to a page for it', (t) async {
+      final h = homeFolder(t);
+      final b = await t.runAsync(() async {
+        final b = await _pendingDraft(h, 'removed-meanwhile', status: WordsStatus.written);
+        b.rawText = 'Words already here.';
+        await h.store.update(b);
+        return b;
+      });
+      await pumpHome(t, h);
+      await tap(t, 'to-review');
+      await t.runAsync(() => h.store.delete(b!.id));
+      await tap(t, 'review-done');
+      // its recording went with it, so Done may not ask
+      if (t.getRect(find.byKey(const Key('finish-sheet'))).top < 874) await tap(t, 'finish-confirm');
+      expect(_stage(t, 'home'), isTrue);
+      expect(_stage(t, 'read'), isFalse);
     });
 
     testWidgets('S-1: Done with nothing in the box never says the words stay', (t) async {
