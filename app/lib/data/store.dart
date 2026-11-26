@@ -541,6 +541,7 @@ class SqliteBlessingStore implements BlessingStore {
     // in between leaves a note that rebuilds a removed one as a draft: nothing is lost)
     for (final r in rows) {
       _deleteLeftNow(r['id'] as String, (n) => n.contains('.recording.json'));
+      _deleteAside(r['id'] as String);
     }
     for (final r in rows) {
       await _deleteFile(r['audio'] as String);
@@ -552,6 +553,7 @@ class SqliteBlessingStore implements BlessingStore {
   Future<void> delete(String id) async {
     final rows = _db.select('SELECT audio FROM blessings WHERE id = ?', [id]);
     await _deleteNote(id);
+    _deleteAside(id);
     _db.execute('DELETE FROM blessings WHERE id = ?', [id]);
     if (rows.isNotEmpty) await _deleteFile(rows.first['audio'] as String);
     await _deleteParts(id);
@@ -563,6 +565,22 @@ class SqliteBlessingStore implements BlessingStore {
   Future<void> _deleteNote(String id) => _deleteLeft(id, (n) => n.contains('.recording.json'));
 
   Future<void> _deleteParts(String id) => _deleteLeft(id, (n) => n.endsWith('.aac'));
+
+  /// What recovery set aside because it would not open (audio/unreadable/, which no clean-up
+  /// touches; Adts.kt): deleting the blessing deletes its recording, whatever state it is in. In
+  /// [delete] it goes before the row, so a close in between never leaves it with nothing to delete
+  /// it by; in [removePerson], at once after the one write, with nothing awaited between.
+  void _deleteAside(String id) {
+    final aside = audioDir == null ? null : Directory(p.join(audioDir!, 'unreadable'));
+    if (aside == null || !aside.existsSync()) return;
+    for (final e in aside.listSync()) {
+      if (e is File && p.basename(e.path).startsWith('$id.')) {
+        try {
+          e.deleteSync();
+        } on FileSystemException catch (_) {}
+      }
+    }
+  }
 
   void _deleteLeftNow(String id, bool Function(String name) which) {
     final dir = audioDir == null ? null : Directory(audioDir!);
