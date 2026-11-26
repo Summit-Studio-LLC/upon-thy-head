@@ -483,8 +483,9 @@ class SqliteBlessingStore implements BlessingStore {
       // empty as the screens judge it (Dart's trim: line breaks and tabs too, not only spaces)
       final raw = r['raw_text'] as String, first = r['first_text'] as String, audio = r['audio'] as String;
       final text = raw.trim().isEmpty ? words : raw;
-      // the phone's words are kept only where a place is empty: the words, else the first writing
-      final saved = words.trim().isNotEmpty && (raw.trim().isEmpty || first.isEmpty);
+      // the phone's words count as kept only once they are the first writing, which nothing edits
+      // (in the words alone, the next correction would leave them nowhere)
+      final saved = words.trim().isNotEmpty && first.isEmpty;
       final finished = r['draft'] == 0;
       // the recording goes only once the phone's own words from it are saved (a received copy that
       // filled both places leaves them nowhere: the recording stays)
