@@ -442,7 +442,7 @@ void main() {
       expect(File(p.join(h.audioDir, b!.audio)).existsSync(), isTrue);
     });
 
-    testWidgets('2: the iPhone\'s speech failing every time: the next Done erases the kept recording', (t) async {
+    testWidgets('2: the iPhone\'s speech failing every time: the recording is kept, never Android\'s message', (t) async {
       final h = homeFolder(t);
       final b = await t.runAsync(() => _pendingDraft(h, 'ios-fails'));
       final file = File(p.join(h.audioDir, b!.audio));
@@ -462,9 +462,9 @@ void main() {
       expect(find.text(Strings.wordsLaterHere), findsNothing, reason: 'never Android\'s download message on the iPhone');
       await tap(t, 'review-done');
       expect(t.getRect(find.byKey(const Key('finish-sheet'))).top, lessThan(874), reason: 'a finished blessing reopened asks before its recording is erased');
-      expect(find.text(Strings.finishBodyNoWords), findsOneWidget, reason: 'no words came: it does not say they stay');
+      expect(find.text(Strings.finishBodyLater), findsOneWidget, reason: 'no words came: the recording stays until they do');
       await tap(t, 'finish-confirm');
-      expect(file.existsSync(), isFalse, reason: 'Done erases it, as the question said');
+      expect(file.existsSync(), isTrue, reason: 'a recording is erased only once the blessing has words');
     });
 
     test('3: words that let a kept recording go clear it in the same write', () async {
@@ -772,17 +772,87 @@ void main() {
       if (t.getRect(find.byKey(const Key('finish-sheet'))).top < 874) await tap(t, 'finish-confirm');
       expect(_stage(t, 'home'), isTrue);
       expect(_stage(t, 'read'), isFalse);
+      expect(find.byKey(const Key('read')), findsNothing, reason: 'nothing left to read');
     });
 
-    testWidgets('S-1: Done with nothing in the box never says the words stay', (t) async {
+    testWidgets('7-1: Replace mine on a recording kept for its words: the words that arrive later never erase it', (t) async {
       final h = homeFolder(t);
-      await t.runAsync(() => _pendingDraft(h, 'no-words', status: WordsStatus.written));
+      final words = HeldTranscriber();
+      final mine = await t.runAsync(() async {
+        final b = await _pendingDraft(h, 'replace-kept', status: WordsStatus.later);
+        b.draft = false;
+        await h.store.update(b);
+        return b;
+      });
+      final theirs = Blessing(
+        id: mine!.id,
+        title: 'Their copy',
+        from: 'Dad',
+        utc: mine.utc,
+        utcOffset: Duration.zero,
+        place: samplePlace,
+        rawText: 'Their words.',
+        firstText: 'Their words.',
+        language: 'en',
+        draft: false,
+      );
+      await pumpHome(t, h, transcriber: words, share: _Share([IncomingFile(bytes: BlessingRecord.of(theirs).toFileBytes())]));
+      expect(words.waiting, isNotEmpty, reason: 'its recording is being written');
+      await tap(t, 'receive-replace');
+      words.release('Words from my own recording.');
+      await settle(t);
+      final row = (await t.runAsync(() => h.store.get(mine.id)))!;
+      expect(row.rawText, 'Their words.');
+      expect(File(p.join(h.audioDir, mine.audio)).existsSync(), isTrue, reason: 'the recording is all there is of what my phone heard');
+      expect(row.audio, mine.audio);
+    });
+
+    testWidgets('S-1: Done with nothing in the box keeps the recording, and says so', (t) async {
+      final h = homeFolder(t);
+      final b = await t.runAsync(() => _pendingDraft(h, 'no-words', status: WordsStatus.written));
       await pumpHome(t, h);
       await tap(t, 'to-review');
       await tap(t, 'review-done');
-      expect(find.text(Strings.finishBodyNoWords), findsOneWidget);
+      expect(find.text(Strings.finishBodyLater), findsOneWidget);
       expect(find.text(Strings.finishBody), findsNothing);
-      expect(Strings.wordsFor(UiLanguage.spanish).finishBodyNoWords, contains('No se escribió ninguna palabra'));
+      await tap(t, 'finish-confirm');
+      expect(File(p.join(h.audioDir, b!.audio)).existsSync(), isTrue);
+    });
+
+    testWidgets('SPEECH: the writing failed after Amen: Done keeps the recording, and the next launch tries again', (t) async {
+      final h = homeFolder(t);
+      final b = await t.runAsync(() => _pendingDraft(h, 'speech-failed'));
+      final file = File(p.join(h.audioDir, b!.audio));
+      await pumpHome(t, h, transcriber: _FailingWords());
+      expect((await t.runAsync(() => h.store.get(b.id)))!.wordsStatus, WordsStatus.failed, reason: 'the phone\'s speech gave an error');
+      await tap(t, 'to-review');
+      await tap(t, 'review-done');
+      await tap(t, 'finish-confirm');
+      final row = (await t.runAsync(() => h.store.get(b.id)))!;
+      expect(row.draft, isFalse);
+      expect(row.audio, b.audio, reason: 'no words: the recording is all there is of it');
+      expect(file.existsSync(), isTrue);
+      await t.pumpWidget(const SizedBox());
+      final words = HeldTranscriber();
+      await pumpHome(t, h, transcriber: words);
+      expect(words.asked, [file.path], reason: 'given to the phone again');
+      words.release('The words at last.');
+      await settle(t);
+      final done = (await t.runAsync(() => h.store.get(b.id)))!;
+      expect((done.rawText, done.audio), ('The words at last.', ''));
+      expect(file.existsSync(), isFalse, reason: 'erased once the blessing has words');
+    });
+
+    testWidgets('SPEECH: a draft whose writing failed is tried again at launch', (t) async {
+      final h = homeFolder(t);
+      final b = await t.runAsync(() => _pendingDraft(h, 'failed-draft', status: WordsStatus.failed));
+      final words = HeldTranscriber();
+      await pumpHome(t, h, transcriber: words);
+      expect(words.asked, [p.join(h.audioDir, b!.audio)]);
+      words.release('Written this time.');
+      await settle(t);
+      final row = (await t.runAsync(() => h.store.get(b.id)))!;
+      expect((row.rawText, row.wordsStatus, row.draft), ('Written this time.', WordsStatus.written, true));
     });
 
     testWidgets('S-2: a Finish the store refuses leaves the blessing a draft in memory too: not shared', (t) async {

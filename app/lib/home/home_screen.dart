@@ -650,7 +650,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         await _writeLaterWords(stored);
         continue;
       }
-      if (couldTryWordsAgain(stored, audioOnPhone: true)) {
+      if (_couldTryAgain(stored)) {
         await _tryWordsAgain(stored);
         continue;
       }
@@ -680,23 +680,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   /// Every copy of blessing [id] held here: the sky's, those to pass along, the rings', the page
   /// being shown and the one just recorded. A page may be editing any of them.
-  Iterable<Blessing> _copiesOf(String id) {
-    final open = _stage == Stage.review || _stage == Stage.changes;
-    return Set<Blessing>.identity()
-      ..addAll([
-        for (final b in [
-          ..._blessings,
-          ..._passing,
-          ..._family.unplaced,
-          for (final r in ['', for (final p in _family.people) p.id]) ..._family.on(r),
-          if (open) ?_reviewing,
-          if (open) ?_changing,
-          ?_aside,
-          ?_session.draft,
-        ])
-          if (b.id == id) b,
-      ]);
-  }
+  Iterable<Blessing> _copiesOf(String id) => [for (final b in _held(pages: _stage == Stage.review || _stage == Stage.changes)) if (b.id == id) b];
+
+  /// Every blessing object held here, each once: the sky's, those to pass along, the rings' (with
+  /// entries not yet dated), the one a page is about ([pages]: the review and changes pages too),
+  /// and the one just recorded.
+  Set<Blessing> _held({bool pages = true}) => Set<Blessing>.identity()
+    ..addAll([
+      ..._blessings,
+      ..._passing,
+      ..._family.unplaced,
+      for (final r in ['', for (final p in _family.people) p.id]) ..._family.on(r),
+      if (pages) ?_reviewing,
+      if (pages) ?_changing,
+      ?_aside,
+      ?_session.draft,
+    ]);
 
   /// The copy of [stored] as it is now: the one on the review page, else any held here.
   Blessing _liveOf(Blessing stored) {
@@ -761,12 +760,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  /// A draft whose words could not be written on this phone ([couldTryWordsAgain]), or whose
+  /// writing failed (an error from the phone's speech), with nothing typed: tried again quietly.
+  bool _couldTryAgain(Blessing b) =>
+      couldTryWordsAgain(b, audioOnPhone: true) ||
+      (b.draft && b.wordsStatus == WordsStatus.failed && b.rawText.trim().isEmpty && _audioOf(b) != null);
+
   /// A draft whose words could not be written on this phone ("The recording stays here until they
   /// can be"): tried again, quietly, now that the phone may be able to write its language. Nothing
   /// is shown unless the words come; then they drop into the box as any late words do.
   Future<void> _tryWordsAgain(Blessing stored) async {
     final path = _audioOf(stored);
-    if (path == null || !couldTryWordsAgain(stored, audioOnPhone: true) || !_retrying.add(stored.id)) return;
+    if (path == null || !_couldTryAgain(stored) || !_retrying.add(stored.id)) return;
     try {
       final Transcript t;
       try {
@@ -1345,7 +1350,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
     if (mounted) setState(() {});
     if (!mounted) return;
-    if (gone) return _toHome();
+    if (gone) {
+      // its light and its copies leave with it
+      await _reloadFamily();
+      if (!mounted) return;
+      _setBlessings(_family.on(_ring), focus: _homeFocus.clamp(0, math.max(0, _family.on(_ring).length - 1)));
+      return _toHome();
+    }
     // refused: not finished, so the page stays, its Done still there to try again, and its
     // recording loaded again to listen to (Finish had put it away)
     if (refused) return _reviewKey.currentState?.reloadAudio();
@@ -1362,9 +1373,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// Finish keeps [b]'s recording: its words are still to come from it (being written now by its
   /// session, at launch or by a quiet retry, or waiting for the phone). The Finish question says
   /// the same ([ReviewLayer.recordingKept]).
+  ///
+  /// A recording is erased only once the blessing has words: with none in the box (its writing
+  /// failed, could not be done here, or heard nothing) it is kept, and given to the phone again at
+  /// every launch and whenever its review opens, as one waiting for the phone ([_writeLaterWords]).
   bool _keptAtFinish(Blessing b) {
     if (_audioOf(b) == null) return false;
-    return keepsRecording(b) ||
+    return b.rawText.trim().isEmpty ||
+        keepsRecording(b) ||
         b.wordsStatus == WordsStatus.pending ||
         _wordsOf(b) == WordsState.writing ||
         _sessionWriting.contains(b.id) ||
@@ -1833,9 +1849,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         // before deleting the file: the recording as those copies have it
         for (final c in _copiesOf(mine.id)) {
           if (c.audio.isEmpty) mine.audio = '';
-          mine.wordsStatus = c.wordsStatus;
           break;
         }
+        // its recording kept for words still to come: the words received replace them, so it waits
+        // no longer (a transcript arriving later never lets the recording go under the received
+        // words); the recording stays with the blessing, and Done on its review erases it then
+        if (keepsRecording(mine)) mine.wordsStatus = WordsStatus.written;
         if (_audioOf(mine) == null) mine.draft = false;
         await _store.update(mine);
         // its words written and its recording let go just then: the name of a file that is gone is
@@ -2415,13 +2434,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // being stopped stays, on the person's own ring; every copy of one held here names no one now,
     // before anything is awaited, so a page's autosave during the removal never moves it back
     final counted = {for (final b in theirs) b.id};
-    for (final b in [..._blessings, ..._passing, ?_reviewing, ?_aside, ?_changing, ?_session.draft]) {
-      if (b.personId == p.id && !counted.contains(b.id)) b.personId = '';
+    final kept = [for (final b in _held()) if (b.personId == p.id && !counted.contains(b.id)) b];
+    for (final b in kept) {
+      b.personId = '';
     }
-    await _store.removePerson(p.id, only: counted);
-    // any copy held here still naming them (a page left open on one put on their ring meanwhile,
-    // which the store kept on the person's own ring) names no one, so a save never moves it back
-    for (final b in [..._blessings, ..._passing, ?_reviewing, ?_aside, ?_changing, ?_session.draft]) {
+    try {
+      await _store.removePerson(p.id, only: counted);
+    } catch (e) {
+      // not removed: those copies are theirs again, as the store still has them
+      for (final b in kept) {
+        b.personId = p.id;
+      }
+      debugPrint('family: could not remove ${p.id}: ${quiet(e)}');
+      return false;
+    }
+    // any copy held here still naming them names no one, so a save never moves it back
+    for (final b in _held()) {
       if (b.personId == p.id) b.personId = '';
     }
     debugPrint('family: removed ${p.id}');
