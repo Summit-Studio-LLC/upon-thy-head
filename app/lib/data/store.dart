@@ -273,6 +273,90 @@ class SqliteBlessingStore implements BlessingStore {
       db.execute("ALTER TABLE blessings ADD COLUMN kept_by TEXT NOT NULL DEFAULT ''");
       db.execute('ALTER TABLE people ADD COLUMN handed_at_ms INTEGER');
     },
+    // 11: search over the words and names already kept here, with a short prefix index for typing.
+    // The triggers keep the copy with its blessing even when the change comes from a cascade.
+    (db) {
+      const columns = 'rowid, blessing_id, title, words, spoken, giver, recipient, tags, family';
+      db.execute('''
+        CREATE VIRTUAL TABLE blessing_search USING fts5(
+          blessing_id UNINDEXED, title, words, spoken, giver, recipient, tags, family,
+          tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3'
+        );
+        CREATE VIRTUAL TABLE blessing_search_vocab USING fts5vocab(blessing_search, row);
+
+        -- A blessing's implicit rowid can change if SQLite vacuums the file.
+        CREATE TABLE blessing_search_keys (
+          rowid INTEGER PRIMARY KEY,
+          blessing_id TEXT NOT NULL UNIQUE
+        ) STRICT;
+
+        CREATE VIEW blessing_search_fields AS
+        SELECT k.rowid, b.id,
+          -- These are the two default titles in Strings.isUntitled.
+          CASE WHEN b.title IN ('Blessing', 'Bendición') THEN '' ELSE b.title END,
+          b.polished_text, b.raw_text, b.giver, b.recipient,
+          coalesce((SELECT group_concat(tag)
+            FROM blessing_tags WHERE blessing_id = b.id), ''),
+          coalesce((SELECT name FROM people WHERE id = b.person_id), '')
+        FROM blessing_search_keys k JOIN blessings b ON b.id = k.blessing_id;
+
+        INSERT INTO blessing_search_keys (blessing_id) SELECT id FROM blessings;
+        INSERT INTO blessing_search ($columns) SELECT * FROM blessing_search_fields;
+
+        CREATE TRIGGER blessing_search_insert AFTER INSERT ON blessings BEGIN
+          INSERT INTO blessing_search_keys (blessing_id) VALUES (new.id);
+          INSERT INTO blessing_search ($columns) SELECT * FROM blessing_search_fields WHERE id = new.id;
+        END;
+
+        CREATE TRIGGER blessing_search_update AFTER UPDATE ON blessings
+        WHEN old.id != new.id OR old.title != new.title OR old.polished_text != new.polished_text
+          OR old.raw_text != new.raw_text OR old.giver != new.giver OR old.recipient != new.recipient
+          OR old.person_id != new.person_id
+        BEGIN
+          UPDATE blessing_search_keys SET blessing_id = new.id WHERE blessing_id = old.id;
+          DELETE FROM blessing_search
+            WHERE rowid = (SELECT rowid FROM blessing_search_keys WHERE blessing_id = new.id);
+          INSERT INTO blessing_search ($columns) SELECT * FROM blessing_search_fields WHERE id = new.id;
+        END;
+
+        CREATE TRIGGER blessing_search_delete AFTER DELETE ON blessings BEGIN
+          DELETE FROM blessing_search
+            WHERE rowid = (SELECT rowid FROM blessing_search_keys WHERE blessing_id = old.id);
+          DELETE FROM blessing_search_keys WHERE blessing_id = old.id;
+        END;
+
+        CREATE TRIGGER blessing_search_tag_insert AFTER INSERT ON blessing_tags BEGIN
+          UPDATE blessing_search SET tags = (SELECT group_concat(tag)
+            FROM blessing_tags WHERE blessing_id = new.blessing_id)
+          WHERE rowid = (SELECT rowid FROM blessing_search_keys WHERE blessing_id = new.blessing_id);
+        END;
+
+        CREATE TRIGGER blessing_search_tag_delete AFTER DELETE ON blessing_tags
+        -- During a cascade the blessing is already gone. Its own trigger removes the index row.
+        WHEN EXISTS (SELECT 1 FROM blessings WHERE id = old.blessing_id)
+        BEGIN
+          UPDATE blessing_search SET tags = coalesce((SELECT group_concat(tag)
+            FROM blessing_tags WHERE blessing_id = old.blessing_id), '')
+          WHERE rowid = (SELECT rowid FROM blessing_search_keys WHERE blessing_id = old.blessing_id);
+        END;
+
+        CREATE TRIGGER blessing_search_person_rename AFTER UPDATE OF name ON people
+        WHEN old.name != new.name
+        BEGIN
+          UPDATE blessing_search SET family = new.name WHERE rowid IN (
+            SELECT k.rowid FROM blessings b JOIN blessing_search_keys k ON k.blessing_id = b.id
+            WHERE b.person_id = new.id
+          );
+        END;
+
+        CREATE TRIGGER blessing_search_person_delete AFTER DELETE ON people BEGIN
+          UPDATE blessing_search SET family = '' WHERE rowid IN (
+            SELECT k.rowid FROM blessings b JOIN blessing_search_keys k ON k.blessing_id = b.id
+            WHERE b.person_id = old.id
+          );
+        END;
+      ''');
+    },
   ];
 
   static void _insertChanges(Database db, String id, List<Change> changes) {
@@ -423,6 +507,23 @@ class SqliteBlessingStore implements BlessingStore {
       _db.execute('INSERT INTO blessing_tags (blessing_id, tag, position) VALUES (?, ?, ?)', [b.id, t, seen.length - 1]);
     }
   }
+
+  /// Finds blessings with a reading page, by their weighted keyword score (higher is better).
+  List<({String id, double score})> searchIndex(String ftsMatch, {required int limit}) => _quietly(() => [
+        for (final r in _db.select('''
+          SELECT b.id, -bm25(blessing_search, 0, 10, 1, 0.6, 4, 4, 5, 4) AS score
+          FROM blessing_search JOIN blessings b ON b.id = blessing_search.blessing_id
+          WHERE blessing_search MATCH ? AND b.date_precision != 'unset'
+          ORDER BY score DESC, blessing_search.rowid
+          LIMIT ?
+        ''', [ftsMatch, limit]))
+          (id: r['id'] as String, score: r['score'] as double),
+      ]);
+
+  /// The distinct terms as the index's tokenizer folded them.
+  List<String> searchVocabulary() => _quietly(() => [
+        for (final r in _db.select('SELECT term FROM blessing_search_vocab')) r['term'] as String,
+      ]);
 
   @override
   Future<List<Blessing>> list({Ownership? ownership}) async {
