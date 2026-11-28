@@ -176,6 +176,114 @@ void main() {
     }
   });
 
+  test('bilingual widening is bidirectional and preserves the database bytes', () async {
+    final store = SqliteBlessingStore.open(path);
+    addTearDown(store.close);
+    final search = BlessingSearch(store);
+    final english = make('health')
+      ..rawText = 'health'
+      ..created = now
+      ..updated = now;
+    await store.create(english);
+    for (final word in ['salud', 'sanidad', 'healing', 'mission', 'misión', 'corazón', 'heart']) {
+      await store.create(make(word)..rawText = word);
+    }
+    Map<String, List<int>> databaseBytes() => {
+      for (final suffix in ['', '-wal'])
+        if (File('$path$suffix').existsSync()) suffix: File('$path$suffix').readAsBytesSync(),
+    };
+
+    final before = databaseBytes();
+    for (final (query, matches) in [
+      ('health', ['health', 'salud', 'sanidad', 'healing']),
+      ('salud', ['salud', 'health', 'sanidad', 'healing']),
+      ('mission', ['mission', 'misión']),
+      ('misión', ['misión', 'mission']),
+      ('mision', ['misión', 'mission']),
+      ('heart', ['heart', 'corazón']),
+      ('corazón', ['corazón', 'heart']),
+      ('corazon', ['corazón', 'heart']),
+    ]) {
+      final results = await search.search(query);
+      expect(results.map((r) => r.blessing.id), unorderedEquals(matches), reason: query);
+      expect(results.first.blessing.id, matches.first, reason: query);
+    }
+    List<Object?> fields(Blessing b) => [
+      b.id, b.title, b.from, b.recipient, b.ownership, b.personId, b.utc, b.utcOffset,
+      b.place.lat, b.place.lon, b.rawText, b.polishedText, b.firstText, b.changes, b.polishAsked,
+      b.tags, b.draft, b.audio, b.language, b.wordsStatus, b.sent, b.created, b.updated,
+      b.precision, b.entered, b.keptBy,
+    ];
+    expect(fields((await store.get(english.id))!), fields(english));
+    expect(databaseBytes(), before);
+  });
+
+  test('strict, typo and related hits keep their tiers and BM25 order within each tier', () async {
+    final store = SqliteBlessingStore.open(path);
+    addTearDown(store.close);
+    await store.create(make('strict')..rawText = 'health');
+    await store.create(make('typo')..rawText = 'healt');
+    await store.create(make('related-title')..title = 'salud');
+    await store.create(make('related-words')..rawText = 'salud');
+    final source = KeywordSearchSource(store);
+
+    final hits = await source.find('health', limit: 4);
+    expect(hits.map((hit) => hit.blessingId), ['strict', 'typo', 'related-title', 'related-words']);
+    for (var i = 1; i < hits.length; i++) {
+      expect(hits[i - 1].score, greaterThan(hits[i].score));
+    }
+    expect((await source.find('health', limit: 2)).map((hit) => hit.blessingId), ['strict', 'typo']);
+  });
+
+  test('list prefixes require four typed letters and preserve every typed term', () async {
+    final store = SqliteBlessingStore.open(path);
+    addTearDown(store.close);
+    final search = BlessingSearch(store);
+    for (final (id, words) in [
+      ('both', 'sanaremos together'),
+      ('one', 'sanaremos'),
+      ('peace', 'paz'),
+      ('name', 'Pazmiño'),
+      ('greeting', 'saludos'),
+    ]) {
+      await store.create(make(id)..rawText = words);
+    }
+    expect(await search.search('hea'), isEmpty);
+    expect((await search.search('heal together')).map((r) => r.blessing.id), ['both']);
+    expect((await search.search('peace')).map((r) => r.blessing.id), ['peace']);
+    expect((await search.search('health')).map((r) => r.blessing.id), unorderedEquals(['both', 'one']));
+  });
+
+  test('listed phrases widen in both directions as whole phrases', () async {
+    final store = SqliteBlessingStore.open(path);
+    addTearDown(store.close);
+    final search = BlessingSearch(store);
+    for (final (id, words) in [
+      ('english', 'Heavenly Father listens'),
+      ('spanish', 'El Padre Celestial escucha'),
+      ('separated', 'El padre vive en una ciudad celestial'),
+      ('missing', 'El Padre Celestial'),
+      ('boundary', 'Padre\n\nCelestial'),
+    ]) {
+      await store.create(make(id)..rawText = words);
+    }
+    await store.create(make('separate-tags')..tags = ['Padre', 'celestial']);
+    final english = (await search.search('padre celestial listens')).single;
+    expect(english.blessing.id, 'english');
+    final snippet = english.snippets.single;
+    expect(snippet.marks.map((mark) => snippet.text.substring(mark.start, mark.end)), ['Heavenly', 'Father', 'listens']);
+
+    final spanish = await search.search('heavenly father');
+    expect(spanish.first.blessing.id, 'english');
+    expect(spanish.skip(1).map((r) => r.blessing.id), unorderedEquals(['missing', 'boundary', 'spanish']));
+    final boundary = spanish.singleWhere((r) => r.blessing.id == 'boundary');
+    expect(boundary.snippets.map((s) => (s.paragraph, s.text)), [(0, 'Padre'), (1, 'Celestial')]);
+    for (final snippet in boundary.snippets) {
+      final mark = snippet.marks.single;
+      expect(snippet.text.substring(mark.start, mark.end), snippet.text);
+    }
+  });
+
   // RUN_SEARCH_BENCHMARK=1 flutter test --no-pub test/search_store_test.dart --plain-name 'measure the local index'
   test('measure the local index on 500 synthetic blessings', () async {
     final old = sqlite3.open(path);
@@ -233,10 +341,12 @@ void main() {
 
     expect(await search.search('heal'), isNotEmpty);
     expect(await search.search('prieshtood'), isNotEmpty);
+    expect((await search.search('salud')).length, 20);
     expect(store.searchIndex('"heal"* AND "prom"*', limit: 40), isNotEmpty);
     expect(store.searchIndex('"heal" AND "prom"*', limit: 40), isEmpty);
     final prefix = await latency(() => search.search('heal'));
     final typo = await latency(() => search.search('prieshtood'));
+    final related = await latency(() => search.search('salud'));
     final all = await latency(() async => store.searchIndex('"healing"* AND "prom"*', limit: 40));
     final last = await latency(() async => store.searchIndex('"healing" AND "prom"*', limit: 40));
     stdout.writeln(
@@ -244,7 +354,7 @@ void main() {
       'base $bytesBefore bytes, index growth ${bytesAfter - bytesBefore} bytes, '
       'total $bytesAfter bytes',
     );
-    stdout.writeln('End to end prefix $prefix, typo $typo');
+    stdout.writeln('End to end prefix $prefix, typo $typo, bilingual $related');
     stdout.writeln('Two-term MATCH only, every term prefix $all, last term prefix $last');
   }, skip: Platform.environment['RUN_SEARCH_BENCHMARK'] != '1');
 }

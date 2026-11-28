@@ -77,7 +77,25 @@ void main() {
     expect(await search.search('blessing'), isEmpty);
     expect(await search.search('bendicion'), isEmpty);
     expect(await search.search(' \n\t '), isEmpty);
-    expect((await search.search('comfort')).map((r) => r.blessing.id), unorderedEquals(['untitled-en', 'passing']));
+    final comfort = (await search.search('comfort')).map((r) => r.blessing.id);
+    expect(comfort.take(2), unorderedEquals(['untitled-en', 'passing']));
+    expect(comfort.skip(2), ['untitled-es']);
+  });
+
+  test('related snippets preserve the stored text, offset and match', () async {
+    final near = List.filled(9, 'another word').join(' ');
+    final blessing = make('translated', 'First paragraph.\n\n$near Salud 🌙 $near');
+    await store.create(blessing);
+
+    final result = (await search.search('health')).single;
+    final snippet = result.snippets.single;
+    expect(snippet.field, SearchField.words);
+    expect(snippet.paragraph, 1);
+    expect(snippet.offset, greaterThan(0));
+    final paragraph = blessing.paragraphs[snippet.paragraph];
+    expect(snippet.text, paragraph.substring(snippet.offset, snippet.offset + snippet.text.length));
+    final mark = snippet.marks.single;
+    expect(snippet.text.substring(mark.start, mark.end), 'Salud');
   });
 
   test('Latin query folding and marks agree with the SQLite vocabulary', () async {
