@@ -8,6 +8,7 @@ import 'package:upon_thy_head/data/blessing.dart';
 import 'package:upon_thy_head/data/store.dart';
 import 'package:upon_thy_head/people/person.dart';
 import 'package:upon_thy_head/search/search.dart';
+import 'package:upon_thy_head/strings.dart';
 
 void main() {
   late String path;
@@ -83,6 +84,95 @@ void main() {
     expect(_indexIds(db, 'family:guadalupe'), unorderedEquals(['first', 'second', 'third']));
   });
 
+  test('v11 works the polished copy out again, so the index holds the words as the page shows them', () async {
+    final old = sqlite3.open(path);
+    SqliteBlessingStore.migrateTo(old, 10);
+    // a polish whose change an older store dropped, and words written while the copy stayed empty
+    for (final (id, raw, polished) in [('dropped', 'we pray together', 'we prey together'), ('empty', 'heaven is near', '')]) {
+      old.execute(
+        '''
+        INSERT INTO blessings (
+          id, title, ownership, given_utc_minute, utc_offset_minutes, latitude, longitude,
+          raw_text, polished_text, draft, created_at_ms, updated_at_ms
+        ) VALUES (?, 'Kept', 'for_me', 123456, 0, 1, 1, ?, ?, 0, 1000, 2000)
+      ''',
+        [id, raw, polished],
+      );
+    }
+    old.close();
+    final store = SqliteBlessingStore.open(path);
+    addTearDown(store.close);
+    final db = sqlite3.open(path);
+    addTearDown(db.close);
+    expect(_indexIds(db, 'words:prey'), isEmpty);
+    expect(_indexIds(db, 'words:pray'), ['dropped']);
+    expect(_indexIds(db, 'words:heaven'), ['empty']);
+    // the spoken words themselves are never touched
+    expect((await store.get('dropped'))!.rawText, 'we pray together');
+  });
+
+  test('words written into an empty blessing are searched as its shown words', () async {
+    final store = SqliteBlessingStore.open(path);
+    addTearDown(store.close);
+    await store.create(make('later'));
+    await store.writeWords('later', words: 'Heaven is near', status: WordsStatus.written);
+    final db = sqlite3.open(path);
+    addTearDown(db.close);
+    expect(_indexIds(db, 'words:heaven'), ['later']);
+    expect(_indexIds(db, 'spoken:heaven'), ['later']);
+  });
+
+  test("the index's untitled titles are the app's own, in every language", () async {
+    final store = SqliteBlessingStore.open(path);
+    addTearDown(store.close);
+    for (final l in UiLanguage.values) {
+      await store.create(make('untitled-${l.name}')..title = Strings.wordsFor(l).untitled);
+    }
+    await store.create(make('typed')..title = 'Bendición del hogar');
+    final db = sqlite3.open(path);
+    addTearDown(db.close);
+    expect(
+      db.select('SELECT id, title FROM blessing_search_fields ORDER BY id').map((r) => (r['id'], r['title'])).toList(),
+      [for (final l in UiLanguage.values) ('untitled-${l.name}', ''), ('typed', 'Bendición del hogar')]..sort((a, b) => a.$1.compareTo(b.$1)),
+    );
+  });
+
+  test('a save with its tags unchanged leaves the tags, and the index row, alone', () async {
+    final store = SqliteBlessingStore.open(path);
+    addTearDown(store.close);
+    final b = make('steady');
+    await store.create(b);
+    final db = sqlite3.open(path);
+    addTearDown(db.close);
+    db.execute('''
+      CREATE TABLE tag_writes (n INTEGER);
+      CREATE TRIGGER count_tag_insert AFTER INSERT ON blessing_tags BEGIN INSERT INTO tag_writes VALUES (1); END;
+      CREATE TRIGGER count_tag_delete AFTER DELETE ON blessing_tags BEGIN INSERT INTO tag_writes VALUES (1); END;
+    ''');
+    await store.update(b..rawText = 'Steady words');
+    expect(db.select('SELECT count(*) AS n FROM tag_writes').single['n'], 0);
+    await store.update(b..tags = ['Juniper', 'Elderberry']);
+    expect(db.select('SELECT count(*) AS n FROM tag_writes').single['n'], greaterThan(0));
+    expect((await store.get('steady'))!.tags, ['Juniper', 'Elderberry']);
+    expect(_indexIds(db, 'steady juniper'), ['steady']);
+  });
+
+  test("a deleted blessing's words are gone from the index's own pages at once", () async {
+    final store = SqliteBlessingStore.open(path);
+    addTearDown(store.close);
+    await store.create(make('secret')..rawText = 'zqxwvutsr kept here');
+    await store.create(make('other')..rawText = 'plain words');
+    final db = sqlite3.open(path);
+    addTearDown(db.close);
+    int holding() => db.select("SELECT count(*) AS n FROM blessing_search_data WHERE instr(block, CAST('zqxwvutsr' AS BLOB)) > 0").single['n'] as int;
+    expect(holding(), greaterThan(0));
+    await store.delete('secret');
+    expect(holding(), 0);
+    expect(_indexIds(db, 'plain'), ['other']);
+    // and nothing of the words is kept beside the index (it is contentless)
+    expect(db.select("SELECT name FROM sqlite_master WHERE name = 'blessing_search_content'"), isEmpty);
+  });
+
   test('index follows writes, tag cascades and family removal', () async {
     final store = SqliteBlessingStore.open(path);
     addTearDown(store.close);
@@ -120,7 +210,9 @@ void main() {
     db.execute('DELETE FROM tag_deletions');
     await store.delete(b.id);
     expect(_indexIds(db, 'garden OR magnolia OR abundant'), isEmpty);
-    expect(db.select('SELECT * FROM blessing_search WHERE blessing_id = ?', [b.id]), isEmpty);
+    expect(db.select('SELECT * FROM blessing_search_keys WHERE blessing_id = ?', [b.id]), isEmpty);
+    // the index holds exactly one row per kept key, and no copy of the words
+    expect(db.select('SELECT count(*) AS n FROM blessing_search').single['n'], db.select('SELECT count(*) AS n FROM blessing_search_keys').single['n']);
     expect(db.select('SELECT tag FROM tag_deletions').single['tag'], 'Magnolia');
 
     final gone = make('gone', personId: person.id);
@@ -128,7 +220,7 @@ void main() {
     await store.create(gone);
     await store.create(stays);
     await store.removePerson(person.id, only: {gone.id});
-    expect(db.select('SELECT blessing_id FROM blessing_search').single['blessing_id'], stays.id);
+    expect(db.select('SELECT k.blessing_id FROM blessing_search s JOIN blessing_search_keys k ON k.rowid = s.rowid').single['blessing_id'], stays.id);
     expect(_indexIds(db, 'angela'), isEmpty);
     expect(_indexIds(db, 'elderberry'), [stays.id]);
     expect((await store.get(stays.id))!.personId, '');
@@ -149,6 +241,8 @@ void main() {
   test('invalid MATCH syntax surfaces only a store error code', () async {
     final store = SqliteBlessingStore.open(path);
     addTearDown(store.close);
+    // a store with a blessing, so the MATCH is run rather than skipped by an empty join
+    await store.create(make('one'));
     expect(
       () => store.searchIndex('"unclosed', limit: 1),
       throwsA(isA<StoreFailure>().having((error) => error.toString(), 'text', 'StoreFailure(1)')),
@@ -356,10 +450,24 @@ void main() {
     );
     stdout.writeln('End to end prefix $prefix, typo $typo, bilingual $related');
     stdout.writeln('Two-term MATCH only, every term prefix $all, last term prefix $last');
+    // a save with its tags as they were, and a delete (which merges the index)
+    final kept = (await store.list()).take(6).toList();
+    final save = Stopwatch()..start();
+    for (final b in kept.take(5)) {
+      await store.update(b..title = '${b.title} again');
+    }
+    save.stop();
+    final delete = Stopwatch()..start();
+    await store.delete(kept.last.id);
+    delete.stop();
+    stdout.writeln('Save ${ms(save.elapsedMicroseconds ~/ 5)} ms each, delete with merge ${ms(delete.elapsedMicroseconds)} ms');
   }, skip: Platform.environment['RUN_SEARCH_BENCHMARK'] != '1');
 }
 
 List<String> _indexIds(Database db, String match) => [
-  for (final row in db.select('SELECT blessing_id FROM blessing_search WHERE blessing_search MATCH ?', [match]))
+  for (final row in db.select(
+    'SELECT k.blessing_id FROM blessing_search s JOIN blessing_search_keys k ON k.rowid = s.rowid WHERE blessing_search MATCH ?',
+    [match],
+  ))
     row['blessing_id'] as String,
 ];

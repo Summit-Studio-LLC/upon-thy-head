@@ -274,12 +274,29 @@ class SqliteBlessingStore implements BlessingStore {
       db.execute('ALTER TABLE people ADD COLUMN handed_at_ms INTEGER');
     },
     // 11: search over the words and names already kept here, with a short prefix index for typing.
-    // The triggers keep the copy with its blessing even when the change comes from a cascade.
+    // The index holds no copy of the words (contentless): a search answers ids and scores, and the
+    // snippets are cut from the blessing itself (search/search.dart). The triggers keep it with its
+    // blessing even when the change comes from a cascade; a contentless row is changed by deleting
+    // and inserting it whole, from the view. A delete only marks the old row (FTS5's secure-delete
+    // does not apply to a contentless table), so [delete] and [removePerson] rewrite the index
+    // after (see [_forgetDeleted]).
     (db) {
-      const columns = 'rowid, blessing_id, title, words, spoken, giver, recipient, tags, family';
+      // `polished_text` is a copy worked out on every save, and until now nothing read it: a store
+      // from before 6 can hold a polish whose change was dropped then, and words written from a
+      // recording left it empty. It is worked out again here, so the index has the words as shown.
+      final changes = <String, List<Change>>{};
+      for (final r in db.select('SELECT * FROM blessing_changes ORDER BY blessing_id, position')) {
+        (changes[r['blessing_id'] as String] ??= []).add(_changeOf(r));
+      }
+      for (final r in db.select('SELECT id, raw_text, polished_text FROM blessings')) {
+        final shown = applyChanges(r['raw_text'] as String, changes[r['id']] ?? const []);
+        if (shown != r['polished_text']) db.execute('UPDATE blessings SET polished_text = ? WHERE id = ?', [shown, r['id']]);
+      }
+      const columns = 'rowid, title, words, spoken, giver, recipient, tags, family';
       db.execute('''
         CREATE VIRTUAL TABLE blessing_search USING fts5(
-          blessing_id UNINDEXED, title, words, spoken, giver, recipient, tags, family,
+          title, words, spoken, giver, recipient, tags, family,
+          content = '', contentless_delete = 1,
           tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3'
         );
         CREATE VIRTUAL TABLE blessing_search_vocab USING fts5vocab(blessing_search, row);
@@ -291,21 +308,22 @@ class SqliteBlessingStore implements BlessingStore {
         ) STRICT;
 
         CREATE VIEW blessing_search_fields AS
-        SELECT k.rowid, b.id,
-          -- These are the two default titles in Strings.isUntitled.
-          CASE WHEN b.title IN ('Blessing', 'Bendición') THEN '' ELSE b.title END,
-          b.polished_text, b.raw_text, b.giver, b.recipient,
+        SELECT k.rowid AS rowid, b.id AS id,
+          -- These are the two default titles in Strings.isUntitled (test/search_store_test.dart
+          -- holds them to it).
+          CASE WHEN b.title IN ('Blessing', 'Bendición') THEN '' ELSE b.title END AS title,
+          b.polished_text AS words, b.raw_text AS spoken, b.giver AS giver, b.recipient AS recipient,
           coalesce((SELECT group_concat(tag)
-            FROM blessing_tags WHERE blessing_id = b.id), ''),
-          coalesce((SELECT name FROM people WHERE id = b.person_id), '')
+            FROM blessing_tags WHERE blessing_id = b.id), '') AS tags,
+          coalesce((SELECT name FROM people WHERE id = b.person_id), '') AS family
         FROM blessing_search_keys k JOIN blessings b ON b.id = k.blessing_id;
 
         INSERT INTO blessing_search_keys (blessing_id) SELECT id FROM blessings;
-        INSERT INTO blessing_search ($columns) SELECT * FROM blessing_search_fields;
+        INSERT INTO blessing_search ($columns) SELECT $columns FROM blessing_search_fields;
 
         CREATE TRIGGER blessing_search_insert AFTER INSERT ON blessings BEGIN
           INSERT INTO blessing_search_keys (blessing_id) VALUES (new.id);
-          INSERT INTO blessing_search ($columns) SELECT * FROM blessing_search_fields WHERE id = new.id;
+          INSERT INTO blessing_search ($columns) SELECT $columns FROM blessing_search_fields WHERE id = new.id;
         END;
 
         CREATE TRIGGER blessing_search_update AFTER UPDATE ON blessings
@@ -316,7 +334,7 @@ class SqliteBlessingStore implements BlessingStore {
           UPDATE blessing_search_keys SET blessing_id = new.id WHERE blessing_id = old.id;
           DELETE FROM blessing_search
             WHERE rowid = (SELECT rowid FROM blessing_search_keys WHERE blessing_id = new.id);
-          INSERT INTO blessing_search ($columns) SELECT * FROM blessing_search_fields WHERE id = new.id;
+          INSERT INTO blessing_search ($columns) SELECT $columns FROM blessing_search_fields WHERE id = new.id;
         END;
 
         CREATE TRIGGER blessing_search_delete AFTER DELETE ON blessings BEGIN
@@ -326,38 +344,51 @@ class SqliteBlessingStore implements BlessingStore {
         END;
 
         CREATE TRIGGER blessing_search_tag_insert AFTER INSERT ON blessing_tags BEGIN
-          UPDATE blessing_search SET tags = (SELECT group_concat(tag)
-            FROM blessing_tags WHERE blessing_id = new.blessing_id)
-          WHERE rowid = (SELECT rowid FROM blessing_search_keys WHERE blessing_id = new.blessing_id);
+          DELETE FROM blessing_search
+            WHERE rowid = (SELECT rowid FROM blessing_search_keys WHERE blessing_id = new.blessing_id);
+          INSERT INTO blessing_search ($columns) SELECT $columns FROM blessing_search_fields WHERE id = new.blessing_id;
         END;
 
         CREATE TRIGGER blessing_search_tag_delete AFTER DELETE ON blessing_tags
         -- During a cascade the blessing is already gone. Its own trigger removes the index row.
         WHEN EXISTS (SELECT 1 FROM blessings WHERE id = old.blessing_id)
         BEGIN
-          UPDATE blessing_search SET tags = coalesce((SELECT group_concat(tag)
-            FROM blessing_tags WHERE blessing_id = old.blessing_id), '')
-          WHERE rowid = (SELECT rowid FROM blessing_search_keys WHERE blessing_id = old.blessing_id);
+          DELETE FROM blessing_search
+            WHERE rowid = (SELECT rowid FROM blessing_search_keys WHERE blessing_id = old.blessing_id);
+          INSERT INTO blessing_search ($columns) SELECT $columns FROM blessing_search_fields WHERE id = old.blessing_id;
         END;
 
         CREATE TRIGGER blessing_search_person_rename AFTER UPDATE OF name ON people
         WHEN old.name != new.name
         BEGIN
-          UPDATE blessing_search SET family = new.name WHERE rowid IN (
+          DELETE FROM blessing_search WHERE rowid IN (
             SELECT k.rowid FROM blessings b JOIN blessing_search_keys k ON k.blessing_id = b.id
             WHERE b.person_id = new.id
           );
+          INSERT INTO blessing_search ($columns) SELECT $columns FROM blessing_search_fields
+            WHERE id IN (SELECT id FROM blessings WHERE person_id = new.id);
         END;
 
         CREATE TRIGGER blessing_search_person_delete AFTER DELETE ON people BEGIN
-          UPDATE blessing_search SET family = '' WHERE rowid IN (
+          DELETE FROM blessing_search WHERE rowid IN (
             SELECT k.rowid FROM blessings b JOIN blessing_search_keys k ON k.blessing_id = b.id
             WHERE b.person_id = old.id
           );
+          INSERT INTO blessing_search ($columns) SELECT $columns FROM blessing_search_fields
+            WHERE id IN (SELECT id FROM blessings WHERE person_id = old.id);
         END;
       ''');
     },
   ];
+
+  static Change _changeOf(Row r) => Change(
+        start: r['start_at'] as int,
+        was: r['was'] as String,
+        now: r['now'] as String,
+        kind: ChangeKind.fromCode(r['kind'] as String),
+        source: r['source'] as String,
+        kept: r['kept'] == 1,
+      );
 
   static void _insertChanges(Database db, String id, List<Change> changes) {
     for (var i = 0; i < changes.length; i++) {
@@ -481,14 +512,7 @@ class SqliteBlessingStore implements BlessingStore {
         : _db.select('SELECT * FROM blessing_changes WHERE blessing_id = ? ORDER BY position', [id]);
     final out = <String, List<Change>>{};
     for (final r in rows) {
-      (out[r['blessing_id'] as String] ??= []).add(Change(
-        start: r['start_at'] as int,
-        was: r['was'] as String,
-        now: r['now'] as String,
-        kind: ChangeKind.fromCode(r['kind'] as String),
-        source: r['source'] as String,
-        kept: r['kept'] == 1,
-      ));
+      (out[r['blessing_id'] as String] ??= []).add(_changeOf(r));
     }
     return out;
   }
@@ -500,6 +524,10 @@ class SqliteBlessingStore implements BlessingStore {
   }
 
   void _writeTags(Blessing b) {
+    // unchanged (almost every save): nothing written, so the search index is not rebuilt per tag
+    final kept = [for (final r in _db.select('SELECT tag FROM blessing_tags WHERE blessing_id = ? ORDER BY position', [b.id])) r['tag'] as String];
+    final tags = b.tags.toSet().toList();
+    if (kept.length == tags.length && Iterable.generate(tags.length).every((i) => kept[i] == tags[i])) return;
     _db.execute('DELETE FROM blessing_tags WHERE blessing_id = ?', [b.id]);
     final seen = <String>{};
     for (final t in b.tags) {
@@ -511,8 +539,10 @@ class SqliteBlessingStore implements BlessingStore {
   /// Finds blessings with a reading page, by their weighted keyword score (higher is better).
   List<({String id, double score})> searchIndex(String ftsMatch, {required int limit}) => _quietly(() => [
         for (final r in _db.select('''
-          SELECT b.id, -bm25(blessing_search, 0, 10, 1, 0.6, 4, 4, 5, 4) AS score
-          FROM blessing_search JOIN blessings b ON b.id = blessing_search.blessing_id
+          SELECT b.id, -bm25(blessing_search, 10, 1, 0.6, 4, 4, 5, 4) AS score
+          FROM blessing_search
+            JOIN blessing_search_keys k ON k.rowid = blessing_search.rowid
+            JOIN blessings b ON b.id = k.blessing_id
           WHERE blessing_search MATCH ? AND b.date_precision != 'unset'
           ORDER BY score DESC, blessing_search.rowid
           LIMIT ?
@@ -593,9 +623,11 @@ class SqliteBlessingStore implements BlessingStore {
       final letGo = kept && finished && status != WordsStatus.later && saved ? audio : '';
       // finished, kept for its words, and still none: it waits on, tried again at every launch
       final state = kept && finished && text.trim().isEmpty ? WordsStatus.later : status;
+      // the polished copy follows words written into an empty place (search reads it)
+      final polished = text == raw ? null : applyChanges(text, _changes(id)[id] ?? const []);
       _db.execute(
-        'UPDATE blessings SET raw_text = ?, first_text = ?, words_state = ?, audio = ?, updated_at_ms = ? WHERE id = ?',
-        [text, first.isEmpty ? words : first, state.code, letGo.isEmpty ? audio : '', DateTime.now().toUtc().millisecondsSinceEpoch, id],
+        'UPDATE blessings SET raw_text = ?, polished_text = coalesce(?, polished_text), first_text = ?, words_state = ?, audio = ?, updated_at_ms = ? WHERE id = ?',
+        [text, polished, first.isEmpty ? words : first, state.code, letGo.isEmpty ? audio : '', DateTime.now().toUtc().millisecondsSinceEpoch, id],
       );
       return letGo;
     });
@@ -645,6 +677,7 @@ class SqliteBlessingStore implements BlessingStore {
       _db.execute('DELETE FROM people WHERE id = ?', [id]);
       return gone;
     });
+    _forgetDeleted();
     // then the recording notes of exactly those removed, with nothing awaited since the write: one
     // that moved away keeps its note, so recordings still in parts are still joined into it (a close
     // in between leaves a note that rebuilds a removed one as a draft: nothing is lost)
@@ -670,8 +703,19 @@ class SqliteBlessingStore implements BlessingStore {
     await _deleteNote(id);
     _deleteAside(id);
     _db.execute('DELETE FROM blessings WHERE id = ?', [id]);
+    _forgetDeleted();
     if (rows.isNotEmpty) await _deleteFile(rows.first['audio'] as String);
     await _deleteParts(id);
+  }
+
+  /// The search index merged into one, so the words of a blessing just deleted leave its pages now
+  /// rather than at some later merge (a contentless delete only marks them). A store holds tens of
+  /// blessings, so this is quick; if it fails, the deleted blessing is still never found (every
+  /// search joins the blessings that are kept) and the next merge drops it.
+  void _forgetDeleted() {
+    try {
+      _db.execute("INSERT INTO blessing_search (blessing_search) VALUES ('optimize')");
+    } on SqliteException catch (_) {}
   }
 
   /// A draft saved at Amen while its parts could not be joined still has them, and its recording
