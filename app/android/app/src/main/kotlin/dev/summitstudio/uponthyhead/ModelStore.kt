@@ -42,6 +42,12 @@ class ModelStore internal constructor(
 
         /** Room kept free beyond the model itself, so the phone is never filled to the brim. */
         const val MARGIN = 50L * 1024 * 1024
+
+        /**
+         * Answers in a row that end short without getting further than any before them. A server
+         * that ignores Range and always stops at the same byte would otherwise be asked for ever.
+         */
+        const val STALLS = 5
     }
 
     data class Spec(val name: String, val url: String, val bytes: Long, val sha256: String)
@@ -59,7 +65,7 @@ class ModelStore internal constructor(
     }
 
     // The JVM tests pause a worker here while Cancel and Download run on another thread.
-    internal enum class Checkpoint { RESPONSE_OWNED, FINISH_OWNED }
+    internal enum class Checkpoint { RESPONSE_OWNED, WAITING_OWNED, FINISH_OWNED }
 
     private val dir = platform.dir
 
@@ -67,6 +73,10 @@ class ModelStore internal constructor(
     @Volatile private var state = "absent"
     @Volatile private var problem: String? = null
     @Volatile private var lastSent = 0L
+
+    // Moved on by each new download and each Cancel, so a snapshot of the screens taken before
+    // either is never shown after it (a worker can be stopped between taking and posting one).
+    @Volatile private var generation = 0
 
     fun file(spec: Spec) = File(dir, spec.name)
     private fun part(spec: Spec) = File(dir, spec.name + ".part")
@@ -109,8 +119,9 @@ class ModelStore internal constructor(
         val now = System.currentTimeMillis()
         if (!force && now - lastSent < 250) return
         lastSent = now
+        val g = generation
         val d = describe(spec)
-        platform.post { changed(d) }
+        platform.post { if (g == generation) changed(d) }
     }
 
     /** The person tapped Download (or the app opened again after they had). */
@@ -121,6 +132,7 @@ class ModelStore internal constructor(
         if (thread != null) return send(spec, true)
         problem = null
         state = "downloading"
+        generation++
         // published before it starts, so the thread's own check (fetch) never mistakes itself for a
         // replaced one
         val t = Thread({ run(spec) }, "model-download")
@@ -136,6 +148,7 @@ class ModelStore internal constructor(
         // lock or for the server, so waiting for it here would hold up Cancel.
         val worker = thread
         thread = null
+        generation++
         worker?.interrupt()
         platform.forget()
         part(spec).delete()
@@ -162,9 +175,18 @@ class ModelStore internal constructor(
     // or a Remove would be followed by "could not be found" on the screen.
     private fun stopped(why: String) = synchronized(this) { if (ownsDownload()) problem = why }
 
+    // Likewise for what the download is doing: a replaced worker must not say "waiting" over the
+    // new download.
+    private fun doing(what: String) = synchronized(this) { if (ownsDownload()) state = what }
+
+    /** An answer that was being written to the piece and ended at [at] bytes, short of the model. */
+    private class CutShort(val at: Long, m: String, cause: Throwable? = null) : IOException(m, cause)
+
     private fun run(spec: Spec) {
         var wait = 2000L
         var startedOver = false
+        var furthest = -1L
+        var stalls = 0
         try {
             while (ownsDownload()) {
                 try {
@@ -185,13 +207,27 @@ class ModelStore internal constructor(
                     break
                 } catch (e: IOException) {
                     if (!ownsDownload()) break
+                    if (e is CutShort) {
+                        // No answer before it got this far: the server's file ends here, or it will
+                        // not resume and stops short each time. Unanswered tries (no connection) do
+                        // not count.
+                        if (e.at > furthest) {
+                            furthest = e.at
+                            stalls = 0
+                        } else if (++stalls >= STALLS) {
+                            stopped("server")
+                            Log.w(TAG, "server: $STALLS answers in a row ended at or before byte $furthest")
+                            break
+                        }
+                    }
+                    checkpoint?.invoke(Checkpoint.WAITING_OWNED)
                     // lost the connection: wait for one, then carry on from where it stopped
                     Log.i(TAG, "interrupted at ${part(spec).length()} bytes: $e; waiting for a connection")
-                    state = "waiting"
+                    doing("waiting")
                     send(spec, true)
                     platform.waitForNetwork(wait)
                     wait = (wait * 2).coerceAtMost(30_000)
-                    state = "downloading"
+                    doing("downloading")
                 }
             }
         } catch (e: InterruptedException) {
@@ -274,26 +310,31 @@ class ModelStore internal constructor(
                     checkOwner()
                     FileOutputStream(part, append)
                 }
-                output.use { out ->
-                    c.inputStream.use { inp ->
-                        val buf = ByteArray(64 * 1024)
-                        while (true) {
-                            if (Thread.interrupted()) throw InterruptedException()
-                            checkOwner()
-                            val n = inp.read(buf)
-                            if (n < 0) break
-                            synchronized(this) {
+                try {
+                    output.use { out ->
+                        c.inputStream.use { inp ->
+                            val buf = ByteArray(64 * 1024)
+                            while (true) {
+                                if (Thread.interrupted()) throw InterruptedException()
                                 checkOwner()
-                                out.write(buf, 0, n)
+                                val n = inp.read(buf)
+                                if (n < 0) break
+                                synchronized(this) {
+                                    checkOwner()
+                                    out.write(buf, 0, n)
+                                }
+                                have += n
+                                if (have > spec.bytes) break
+                                send(spec)
                             }
-                            have += n
-                            if (have > spec.bytes) break
-                            send(spec)
+                            // Not under the lock, so Download on the main thread need not wait: a flush
+                            // changes no bytes, even on the new download's piece if Cancel could not remove
+                            // it, and only the owner goes on to check and rename the piece.
+                            out.fd.sync()
                         }
-                        // Not under the lock: a flush changes no bytes, and a replaced worker's stream is
-                        // on the piece Cancel removed, so Download on the main thread need not wait.
-                        out.fd.sync()
                     }
+                } catch (e: IOException) {
+                    throw CutShort(have, "cut off at $have of ${spec.bytes}: $e", e)
                 }
                 // A whole response with no length that ends cleanly is the server's file. A broken
                 // connection throws during the read of a sized or chunked body, and a sized one that
@@ -304,9 +345,9 @@ class ModelStore internal constructor(
             } finally {
                 c.disconnect()
             }
-            if (part.length() < spec.bytes) throw IOException("ended at ${part.length()} of ${spec.bytes}")
+            if (part.length() < spec.bytes) throw CutShort(part.length(), "ended at ${part.length()} of ${spec.bytes}")
         }
-        state = "checking"
+        doing("checking")
         send(spec, true)
         val sha = sha256(part)
         // Under the lock download() and cancel() hold, so a cancel cannot come between the check and

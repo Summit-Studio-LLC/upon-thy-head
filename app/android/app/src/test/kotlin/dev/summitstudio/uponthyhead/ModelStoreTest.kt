@@ -222,6 +222,92 @@ class ModelStoreTest {
     }
 
     @Test
+    fun sized200ThatNeverAdvancesStops() {
+        // A server that says the right size, sends half, and ignores every Range would otherwise be
+        // asked again for ever. The cap only ends the test if the download does not stop by itself.
+        val requests = AtomicInteger()
+        val platform = TestPlatform(folder.root) {
+            if (requests.incrementAndGet() > 20) throw InterruptedException()
+            Response(200, model.copyOf(64).inputStream(), spec.bytes)
+        }
+        val store = ModelStore(platform, {})
+        store.download(spec)
+        platform.nextRequestWorker().finish()
+
+        assertEquals("server", store.describe(spec)["problem"])
+        assertTrue("asked ${requests.get()} times", requests.get() < 20)
+    }
+
+    @Test
+    fun aFailureCapturedBeforeRemoveIsNotShownAfterIt() {
+        val posting = WorkerGate()
+        val platform = TestPlatform(folder.root) { Response(404) }
+        // The worker has said why it stopped and taken its snapshot, but not yet handed it over.
+        platform.beforePost = { if (Thread.currentThread().name == "model-download") posting.pause() }
+        val seen = java.util.Collections.synchronizedList(mutableListOf<Any?>())
+        val store = ModelStore(platform, { seen.add(it["state"]) })
+        store.download(spec)
+        val worker = platform.nextRequestWorker()
+        try {
+            posting.awaitArrival()
+            store.remove(spec)
+            posting.release()
+            worker.finish()
+
+            assertEquals("absent", seen.last())
+        } finally {
+            posting.release()
+            worker.finish()
+        }
+    }
+
+    @Test
+    fun aReplacedWorkerCannotSetTheNewDownloadsState() {
+        val oldWait = WorkerGate()
+        val oldWaiting = WorkerGate()
+        val newResponse = WorkerGate()
+        val requests = AtomicInteger()
+        val dropped = object : InputStream() {
+            override fun read() = error("Expected a buffered read")
+            override fun read(b: ByteArray, off: Int, len: Int): Int = throw IOException("connection dropped")
+        }
+        val platform = TestPlatform(folder.root) {
+            when (requests.incrementAndGet()) {
+                1 -> Response(200, dropped, spec.bytes)
+                2 -> Response(200, model.inputStream(), spec.bytes) { newResponse.pause() }
+                else -> throw InterruptedException()
+            }
+        }
+        platform.onWait = { if (requests.get() == 2) oldWaiting.pause() }
+        val store = ModelStore(platform, {}) { point ->
+            if (point == ModelStore.Checkpoint.WAITING_OWNED && requests.get() == 1) oldWait.pause()
+        }
+        store.download(spec)
+        val old = platform.nextRequestWorker()
+        var replacement: Thread? = null
+        try {
+            // The old worker lost its connection and still owns the download; Cancel and Download
+            // replace it before it says it is waiting.
+            oldWait.awaitArrival()
+            store.cancel(spec)
+            store.download(spec)
+            replacement = platform.nextRequestWorker()
+            newResponse.awaitArrival()
+            oldWait.release()
+            oldWaiting.awaitArrival()
+
+            assertEquals("downloading", store.describe(spec)["state"])
+        } finally {
+            oldWait.release()
+            oldWaiting.release()
+            old.finish()
+            newResponse.release()
+            replacement?.finish()
+        }
+        assertArrayEquals(model, store.ready(spec)?.readBytes())
+    }
+
+    @Test
     fun short200WithoutContentLengthStopsAsServerProblem() {
         val short = model.copyOf(64)
         val store = downloadWithResponses(
@@ -318,7 +404,13 @@ class ModelStoreTest {
         override fun forget() { spec = null }
         override fun freeBytes() = Long.MAX_VALUE
         override fun network() = true to false
-        override fun post(action: () -> Unit) = action()
+        @Volatile var beforePost: () -> Unit = {}
+        @Volatile var onWait: () -> Unit = {}
+
+        override fun post(action: () -> Unit) {
+            beforePost()
+            action()
+        }
         override fun openConnection(url: String): HttpURLConnection {
             requests.add(Thread.currentThread())
             return respond()
@@ -326,7 +418,10 @@ class ModelStoreTest {
         var networkWaits = 0
             private set
 
-        override fun waitForNetwork(ms: Long) { networkWaits++ }
+        override fun waitForNetwork(ms: Long) {
+            networkWaits++
+            onWait()
+        }
 
         fun nextRequestWorker(): Thread =
             checkNotNull(requests.poll(10, TimeUnit.SECONDS)) { "The worker did not request a response" }
