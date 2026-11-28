@@ -5,8 +5,8 @@ import '../strings.dart';
 import '../theme.dart';
 import '../widgets/icons.dart';
 
-/// The top right of home: settings, the list toggle and search in one group of liquid glass,
-/// with the app's own glyphs.
+/// The top right of home: search, settings and the list toggle in one group of liquid glass,
+/// with the app's own glyphs. Search leads the group (Noah, 2026-11-28).
 class HeadButtons extends StatelessWidget {
   const HeadButtons({super.key, required this.palette, required this.onMore, required this.list, required this.onList, this.onSearch});
 
@@ -31,6 +31,8 @@ class HeadButtons extends StatelessWidget {
       borderRadius: 22,
       itemPadding: const EdgeInsets.all(10),
       items: [
+        if (onSearch != null)
+          GlassButtonGroupItem(icon: glyph(const Key('search'), Glyph.search), label: Strings.searchBlessings, onTap: onSearch!),
         GlassButtonGroupItem(icon: glyph(const Key('more'), Glyph.more), label: Strings.more, onTap: onMore),
         if (list != null)
           GlassButtonGroupItem(
@@ -38,8 +40,6 @@ class HeadButtons extends StatelessWidget {
             label: list! ? Strings.showAsSky : Strings.showAsList,
             onTap: onList,
           ),
-        if (onSearch != null)
-          GlassButtonGroupItem(icon: glyph(const Key('search'), Glyph.search), label: Strings.searchBlessings, onTap: onSearch!),
       ],
     );
   }
