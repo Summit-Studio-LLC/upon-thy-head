@@ -222,7 +222,7 @@ class ModelCheck {
   }
 
   // a sign before a number, a dash typed as a minus among them ("–5"), also before a bracket ("–(5)")
-  static final _sign = RegExp(r'(?:[-−–—+±]\s*\(?|[.,])$');
+  static final _sign = RegExp(r'(?:[-−–—+±]\s*(?:\(\s*)?|[.,])$');
 
   // punctuation and spaces only: no letters, digits, markup or symbols
   static final _gapChars = RegExp(r'^[\s.,;:!?¿¡…"“”‘’«»()\-–—]*$');

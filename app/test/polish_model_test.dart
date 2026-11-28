@@ -324,6 +324,15 @@ void main() {
     // Two neighbouring words changed are a phrase even when the new words are names from the details:
     // a blessing's own words can sit one letter from a name ("real peace", Neal Pearce). A full name
     // misheard in both words stays as spoken; one misheard word of it is still mended.
+    test('a minus before a bracket with a space inside stays', () {
+      for (final (s, m) in [
+        ('The cold will be –( 5) degrees this winter ahead.', 'The cold will be ( 5) degrees this winter ahead.'),
+        ('The cold will be ( 5) degrees this winter ahead.', 'The cold will be –( 5) degrees this winter ahead.'),
+      ]) {
+        expect(applied(s, check(s, m)), s, reason: m);
+      }
+    });
+
     test('names from the details are no cover for changing neighbouring words', () {
       const s = 'I bless you to find real peace in the years ahead.';
       expect(applied(s, check(s, 'I bless you to find Neal Pearce in the years ahead.', names: {'Neal', 'Pearce'})), s);
@@ -458,6 +467,21 @@ void main() {
       final bare = List.generate(80, (i) => 'peace').join(' ');
       final bp = ModelSource.pieces(bare, max: 100);
       expect(bp.map((p) => p.text).join(' '), bare);
+    });
+
+    // Words either side of a cut between pieces are neighbours too, though each piece is checked
+    // alone: "real | peace" must not become Neal Pearce across the cut.
+    test('neighbouring words across a cut between pieces are not both changed', () async {
+      final s = '${'and ' * 298}real peace in the years ahead';
+      final ps = ModelSource.pieces(s);
+      expect(ps.length, 2);
+      expect(ps[0].text, endsWith(' real'));
+      expect(ps[1].text, startsWith('peace '));
+      final both = FakeModel((t) => t.endsWith(' real') ? t.replaceFirst(RegExp(r'real$'), 'Neal') : t.replaceFirst(RegExp(r'^peace'), 'Pearce'));
+      expect(applyChanges(s, await ModelSource(both).find(s, 'en', names: {'Neal', 'Pearce'})), s);
+      // one of them alone is still mended
+      final one = FakeModel((t) => t.replaceFirst(RegExp(r'^peace'), 'Pearce'));
+      expect(applyChanges(s, await ModelSource(one).find(s, 'en', names: {'Pearce'})), contains('real Pearce'));
     });
 
     test('changes from several pieces land at the right offsets', () async {

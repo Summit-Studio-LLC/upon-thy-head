@@ -121,7 +121,7 @@ class ModelSource {
     if (spoken.trim().isEmpty || !await model.ready(lang)) return const [];
     work?._model = model;
     final instructions = ModelInstructions.of(lang, names: names);
-    final out = <Change>[];
+    final perPiece = <List<Change>>[];
     final all = pieces(spoken);
     final ranges = List<TextRange>.unmodifiable([for (final p in all) TextRange(start: p.start, end: p.start + p.text.length)]);
     for (final (i, p) in all.indexed) {
@@ -139,11 +139,22 @@ class ModelSource {
         work?._running.remove(id);
       }
       if (work?.cancelled ?? false) return const [];
-      if (answer == null) continue;
-      out.addAll(ModelCheck.changes(p.text, answer, language: lang, names: names, offset: p.start, source: name));
+      perPiece.add([if (answer != null) ...ModelCheck.changes(p.text, answer, language: lang, names: names, offset: p.start, source: name)]);
     }
     if (!(work?.cancelled ?? false)) onPiece?.call(ranges.length, ranges);
-    return out;
+    // The check refuses two neighbouring words both changed, but it sees one piece at a time: the
+    // last word of a piece and the first of the next are neighbours too ("real | peace" to Neal
+    // Pearce). When both are changed, neither is kept.
+    for (var i = 0; i + 1 < perPiece.length; i++) {
+      final end = ranges[i].end, next = ranges[i + 1].start;
+      bool atEnd(Change c) => c.kind == ChangeKind.grammar && c.end == end;
+      bool atStart(Change c) => c.kind == ChangeKind.grammar && c.start == next;
+      if (perPiece[i].any(atEnd) && perPiece[i + 1].any(atStart)) {
+        perPiece[i].removeWhere(atEnd);
+        perPiece[i + 1].removeWhere(atStart);
+      }
+    }
+    return [for (final cs in perPiece) ...cs];
   }
 
   /// [spoken] cut into pieces of at most [max] characters, each without the spaces at its ends,
