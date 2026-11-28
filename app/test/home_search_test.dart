@@ -298,4 +298,30 @@ void main() {
     await settle(t);
     expect(_snippet(_deepMatch), findsOneWidget);
   });
+
+  testWidgets('every match in a long title is marked in the head, and the count is of those beneath', (t) async {
+    final h = homeFolder(t);
+    const title = 'Lantern at the start of a very long title that keeps going on and on past any window, and a lantern';
+    await t.runAsync(() async {
+      await seedSearchBlessings(h);
+      final b = (await h.store.get('multi'))!;
+      await h.store.update(b..title = title);
+    });
+    await pumpHome(t, h);
+    await _search(t, 'lantern');
+    final head = find.descendant(of: find.byKey(const Key('search-group-multi')), matching: find.byType(RichText));
+    final spans = <InlineSpan>[];
+    for (final e in head.evaluate()) {
+      final text = (e.widget as RichText).text;
+      if (text.toPlainText() != title) continue;
+      text.visitChildren((span) {
+        spans.add(span);
+        return true;
+      });
+    }
+    final marked = [for (final s in spans) if (s is TextSpan && s.style?.color != null && (s.text ?? '').isNotEmpty) s.text];
+    expect(marked, ['Lantern', 'lantern']);
+    // two matches in the words beneath (the title's are in the head)
+    expect(find.descendant(of: find.byKey(const ValueKey('search-toggle-multi')), matching: find.textContaining('2')), findsOneWidget);
+  });
 }

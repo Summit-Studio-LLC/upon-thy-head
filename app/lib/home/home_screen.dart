@@ -1746,8 +1746,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _nextArrival() async {
     if (!mounted || _inbox.isEmpty || !_arrivalMayShow) return;
-    // a file arriving takes the place of search (nothing typed there is worth keeping)
-    if (_searchSession != null) setState(() => _searchSession = null);
     _arrivalBusy = true;
     final f = _inbox.removeAt(0);
     Arrival a;
@@ -1765,6 +1763,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _inbox.insert(0, f);
       return setState(() {});
     }
+    // a file arriving takes the place of search (nothing typed there is worth keeping), closed only
+    // now that it is read, so search opened again while it was read never covers it
+    _searchSession = null;
     if (a is ArrivalSame) {
       // no question: it opens, saying so
       await _openReceived(a.mine.id);

@@ -326,7 +326,8 @@ class _SearchPanelState extends State<SearchPanel> {
     // a match in the title is marked in the head itself, not repeated beneath it
     final title = [for (final s in group.snippets) if (s.field == SearchField.title) s];
     final rows = [for (final s in group.snippets) if (s.field != SearchField.title) s];
-    final count = group.found - title.length;
+    // what is found beneath the head: every match but those in the title
+    final count = group.found - title.fold<int>(0, (n, s) => n + s.marks.length);
     final canCollapse = rows.length > 1;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -342,7 +343,7 @@ class _SearchPanelState extends State<SearchPanel> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text.rich(_titleSpans(p, b, title.isEmpty ? null : title.first), style: serif(22, 26, p.ink)),
+                    Text.rich(_titleSpans(p, b, title), style: serif(22, 26, p.ink)),
                     const SizedBox(height: 3),
                     Text(details, style: sans(13, 18, p.ink2)),
                   ],
@@ -371,16 +372,19 @@ class _SearchPanelState extends State<SearchPanel> {
     );
   }
 
-  /// The title, with the words of a title match marked (the match's text is the stored title, or a
-  /// stretch of it at its offset).
-  TextSpan _titleSpans(Palette p, Blessing b, Snippet? match) {
+  /// The title, with the words of its matches marked (each match's text is the stored title, or a
+  /// stretch of it at its offset; a long title can have more than one).
+  TextSpan _titleSpans(Palette p, Blessing b, List<Snippet> matches) {
     final title = b.shownTitle;
-    if (match == null || title != b.title) return TextSpan(text: title);
+    if (matches.isEmpty || title != b.title) return TextSpan(text: title);
     final marked = TextStyle(color: p.light);
+    final ranges = [
+      for (final m in matches)
+        for (final mark in m.marks) (start: m.offset + mark.start, end: m.offset + mark.end),
+    ]..sort((x, y) => x.start.compareTo(y.start));
     final spans = <TextSpan>[];
     var at = 0;
-    for (final mark in match.marks) {
-      final start = match.offset + mark.start, end = match.offset + mark.end;
+    for (final (:start, :end) in ranges) {
       if (start < at || end > title.length) continue;
       spans
         ..add(TextSpan(text: title.substring(at, start)))
