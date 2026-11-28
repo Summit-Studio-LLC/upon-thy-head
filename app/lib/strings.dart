@@ -122,6 +122,12 @@ class Strings {
   static String toReviewLabel(int n) => _w.toReviewLabel(n);
   static String get notReviewedNote => _w.notReviewedNote;
   static String countLine(int n, DateTime first, {bool yearOnly = false}) => _w.countLine(n, first, yearOnly: yearOnly);
+  static String get searchBlessings => _w.searchBlessings;
+  static String get clearSearch => _w.clearSearch;
+  static String get searchEmpty => _w.searchEmpty;
+  static String get searchNoMatches => _w.searchNoMatches;
+  static String get searchUnavailable => _w.searchUnavailable;
+  static String searchToggle(int n, {required bool expanded}) => _w.searchToggle(n, expanded: expanded);
   static String get close => _w.close;
   static String get begin => _w.begin;
   static String get beginLabel => _w.beginLabel;
@@ -494,6 +500,11 @@ extension WordsCatalogue on Words {
         'newBlessing': newBlessing,
         'firstRun': firstRun,
         'notReviewedNote': notReviewedNote,
+        'searchBlessings': searchBlessings,
+        'clearSearch': clearSearch,
+        'searchEmpty': searchEmpty,
+        'searchNoMatches': searchNoMatches,
+        'searchUnavailable': searchUnavailable,
         'close': close,
         'begin': begin,
         'beginLabel': beginLabel,
@@ -950,6 +961,14 @@ class Words {
     if (n == 0) return 'No blessings yet';
     return '${count(n)} ${n == 1 ? 'blessing' : 'blessings'} since ${yearOnly ? '${first.year}' : '${months[first.month - 1]} ${first.year}'}';
   }
+
+  // ---- search ----
+  String get searchBlessings => 'Search blessings';
+  String get clearSearch => 'Clear search';
+  String get searchEmpty => 'Type to search';
+  String get searchNoMatches => 'No matches';
+  String get searchUnavailable => 'Search is unavailable';
+  String searchToggle(int n, {required bool expanded}) => expanded ? 'Hide $n matches' : 'Show $n matches';
 
   // ---- recording ----
   String get close => 'Close';
@@ -1630,6 +1649,20 @@ class _Spanish implements Words {
     if (n == 0) return 'Todavía no hay bendiciones';
     return '${count(n)} ${n == 1 ? 'bendición' : 'bendiciones'} desde ${yearOnly ? '${first.year}' : '${months[first.month - 1]} de ${first.year}'}';
   }
+
+  // ---- search ----
+  @override
+  String get searchBlessings => 'Buscar bendiciones';
+  @override
+  String get clearSearch => 'Borrar búsqueda';
+  @override
+  String get searchEmpty => 'Escribe para buscar';
+  @override
+  String get searchNoMatches => 'Sin coincidencias';
+  @override
+  String get searchUnavailable => 'No se puede buscar';
+  @override
+  String searchToggle(int n, {required bool expanded}) => expanded ? 'Ocultar $n coincidencias' : 'Mostrar $n coincidencias';
 
   // ---- recording ----
   @override

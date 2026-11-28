@@ -55,6 +55,17 @@ Change a wording there; this file is a copy for reading.
 | Not reviewed | Sin revisar | Under a draft in the list |
 | Blessing | Bendición | The title of a blessing nobody has named yet. A draft made in English shows "Bendición" on a Spanish phone, and the reverse. A title someone typed is never changed. |
 
+## Search
+
+| English | Spanish | Note |
+|---|---|---|
+| Search blessings | Buscar bendiciones | Search button and field |
+| Clear search | Borrar búsqueda | Screen reader |
+| Type to search | Escribe para buscar | Empty field |
+| No matches | Sin coincidencias | ★ Check whether “No se encontraron coincidencias” sounds more natural in a short empty state. |
+| Search is unavailable | No se puede buscar | |
+| Hide 3 matches / Show 3 matches | Ocultar 3 coincidencias / Mostrar 3 coincidencias | Screen reader |
+
 ## Dates and times
 
 | English | Spanish |

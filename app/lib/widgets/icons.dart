@@ -6,7 +6,7 @@ import '../theme.dart';
 
 /// The prototype's stroke icons, drawn on a 24-unit grid.
 enum Glyph {
-  list, sky, forward, older, newer, upDown, play, pause, back10, cross, more, lock, share,
+  list, sky, forward, older, newer, upDown, play, pause, back10, cross, more, lock, share, search,
   // the first run's permission rows
   microphone, writing, location, faceId,
   // Android's notifications row (docs/android-plan.md 9)
@@ -101,6 +101,9 @@ class _IconPainter extends CustomPainter {
       case Glyph.offline:
         svg('M7.25 18h9.5a3.75 3.75 0 0 0 .9-7.4A5.75 5.75 0 0 0 6.6 9.3 4.35 4.35 0 0 0 7.25 18z');
         svg('M4 4.5l16 15');
+      case Glyph.search:
+        canvas.drawCircle(const Offset(10.5, 10.5), 5.5, paint);
+        poly([14.5, 14.5, 19, 19]);
       case Glyph.list:
         for (final y in [7.0, 12.0, 17.0]) {
           poly([9, y, 20, y]);
