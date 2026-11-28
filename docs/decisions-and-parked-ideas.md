@@ -6,6 +6,86 @@ Kept so nothing said in conversation is lost. Newest decisions first. Dates are 
 
 ### 2026-11-27
 
+- **Search, stage 1: keyword and fuzzy search over the blessings on the phone, from the sky (from the coordinator's brief; Noah's design).** A search glass at the top right of home opens a Spotlight-like field and results panel over the dimmed sky. Results come as the person types, grouped by blessing, each match a short stretch of the exact words with the match marked. Codex workers built the store, the engine, the screen and the word list. The Claude lane lead built the fixes from the reviews. Each piece was reviewed by a provider that did not build it: Claude Opus reviewed Codex's work, Codex reviewed the lead's. Nothing was pushed, built for release or submitted. Meaning-based search is a separate trial (see "Research: search by meaning" below) and is not built here.
+  - **What a person sees:**
+    - **The icon.** A search glyph joins "more" and the list toggle in the head's liquid glass, in the existing colours. It shows whenever the sky is unlocked, the list too (tapping it there closes the list).
+    - **Opening.** The field expands, focused, with the keyboard up. The head under it is hidden.
+    - **Results** come about 120 ms after the last letter, best first, at most 40 blessings. Each group's head shows the title, the date and who it was for ("For Alma", "For Emma" on Emma's ring, "To pass along"), with "Not reviewed" on a draft. A match in the title is marked in the head itself.
+    - **Under the head,** up to 4 matches, indented, each the exact stored words with an ellipsis outside them where they were cut. A match only in the words as spoken (a misheard word polish mended) says "The spoken words". A match in a tag, the giver, the recipient or the family member's name says which ("Tags", "From", "For", "Whose blessing").
+    - **Collapsing.** A group with several matches starts open; its count pill collapses and opens it.
+    - **Tapping a match in the words** opens the reading page scrolled to that paragraph, for that one visit (Edit and back, or a later visit, starts at the top). Tapping the head, or a match elsewhere, opens the page at the top. A blessing on a family member's ring opens on that ring, and home stays there after.
+    - **Closing:** the × clears the field; Close, a tap on the dimmed sky, a drag down on the panel, Escape, Android's Back and the screen reader's go-back all close it. A file arriving or a launcher shortcut closes it and goes on.
+    - **Locked:** the panel is not built. Locking closes search and empties the query and results; nothing of them is in the widget or semantics tree, and after the unlock search is closed and empty.
+    - **Private:** the keyboard is told not to learn (no autocorrect, suggestions or personalised learning). No query or result is logged, announced or given to the system's search.
+  - **How it works:**
+    - **Store, migration 11** (`c00248f`, `f0920cb`, `716d73f`, `c10c026`; `lib/data/store.dart`): an FTS5 index, `unicode61 remove_diacritics 2` with prefix indexes 2 and 3, over the title (not the untitled "Blessing"/"Bendición", which a test holds to `Strings`), the polished words, the words as spoken, the giver, the recipient, the tags and the family member's name.
+      - It is contentless: it holds no copy of the words, only the index. Snippets are cut in Dart from the blessing itself.
+      - SQL triggers keep it with every write, edit and delete, cascades and family removal included. A save with its tags unchanged no longer touches the tags.
+      - A delete merges the index at once (FTS5's secure-delete does not apply to a contentless table), so a deleted blessing's words leave the index's own pages, not only the search.
+      - Migration 11 works `polished_text` out again for every blessing first: nothing read it before, and older stores could hold a stale copy.
+      - On 500 blessings of about 600 words each (this Mac): migration 261 ms; the index adds 8.9 MB to a 6.3 MB store; a save 2.3 ms; a delete with its merge 56 ms.
+    - **Engine** (`8aa8fa1`, `546be9e`, `20c40c8`, `c10c026`, `da31db7`; `lib/search/search.dart`): every typed word must match, each also as the start of a longer word ("heal" finds "healing"). The ranking is in tiers, each below the one before:
+      1. the words as typed (bm25, title weighted highest);
+      2. typos: only for a word no indexed word starts with, one edit from 5 letters and two from 9 ("prieshtood" finds "priesthood"). A word in more than half the blessings is offered only for two letters swapped, a letter missing or added from 8 letters, or any edit from 9, so "peace" does not find "place", "heart" "hear", "sealing" "healing" nor "fathers" "father", and a store of one blessing still mends "prieshtood" and "melchisedek";
+      3. the word list (below).
+    - **The word list** (`lib/search/related_words.dart`, 70 groups, about 5.9 KB, Noah's ruling of 2026-11-27): English and Spanish words that should find each other, on the general topics of blessings (health and healing, comfort, peace, fear, grief, mission, family, marriage and sealing, children and birth, work, school, protection, faith, prayer, scripture, repentance, priesthood, temple, the Saviour, Heavenly Father, the Holy Ghost, lineage, service, and so on). "health" finds "salud", "sanidad" and "healing", and the reverse.
+      - It only widens the query: stored words and snippets are never changed, and the mark is on the stored word that matched ("Salud").
+      - A group is reached only by a whole typed word; its words match whole words (a few stems are marked, as "enfermedad*"), and only in the title, the words and the tags, never people's names (Paz, Consuelo, Esperanza).
+      - The set phrases of nearly every blessing never count: a father or child word inside "Heavenly Father", "Padre Celestial", "child of God", "daughter of your Heavenly Father" or "hija de nuestro Padre Celestial" is not a list match (the word typed still is), and "seal", "born" and "Jesus Christ" are not in the list. Without this, "dad", "children", "sealing" and "savior" found every blessing.
+    - **A seam for meaning search:** `SearchSource` and `mergeRanked` (reciprocal rank fusion). The keyword index is one source; another can join without the screen changing.
+    - **Speed** (500 blessings, this Mac, end to end): prefix 7.0 ms, typo 11.6 ms, word list 15.5 ms median. The index's vocabulary is cached until the store changes.
+    - **Screen** (`99a1664`, `6128aa1`, `ec60d31`, `ad457e1`, `4794467`; `lib/search/search_panel.dart`, `lib/home/home_screen.dart`, `lib/home/head_buttons.dart`, `lib/widgets/icons.dart`, `lib/read/read_screen.dart`): the app's own widgets; the text field follows the review page's field. It holds at the largest text size and is a centred column on iPad.
+  - **The schema is now 11.** ES-7 option A, proposed as "a v11 migration", would now be **v12**. If it changes how an untitled blessing is stored, v12 must also recreate the `blessing_search_fields` view and refill the index's titles (the triggers name the view and need no change).
+  - **Choices nobody ruled on (the lane lead's and the workers', open to change):**
+    - **Everything on the phone is searched:** drafts (marked "Not reviewed") and blessings passed along (marked "To pass along"). Entries still being written, with no date yet, are left out: they have no reading page.
+    - **Ranking:** bm25 with column weights title 10, giver, recipient and family 4, tags 5, words 1, spoken 0.6; the three tiers above.
+    - **How many:** at most 40 blessings, 4 matches shown under each.
+    - **Empty and no-match states:** "Type to search" / "Escribe para buscar" and "No matches" / "Sin coincidencias".
+    - **The icon shows on every unlocked sky,** even an empty one and the list.
+    - **After closing a page opened from search,** search stays closed.
+    - **The word list's contents** were chosen by the lane lead and a Codex worker, from the trial's list and the topic outline in the brief, then tightened after the review found loose groups ("gift", "work", "rest" and bare "spirit" were dropped; "daughter" was split from "child"; the set-phrase words were taken out after the re-check). Noah has not reviewed it.
+    - **"Sin coincidencias"** is marked in `docs/spanish-strings.md` for a native speaker.
+  - **Proven:**
+    - **Store:**
+      - A version 10 store opens as 11 with every record unchanged, and every field of every blessing already there is findable.
+      - The index follows create, edit, words written, tags, a family member renamed or removed, delete and the cascades; a deleted blessing is not found, and its words are gone from the index's pages.
+    - **Engine:**
+      - Accents fold both ways, prefixes and typos work, and a title match outranks a words-only one.
+      - The reviewers' false matches (more than 35 cases: "fear" by "hear", "family" by "familiar", "hope" by the name Esperanza, "dad" by "Heavenly Father", among others) are tests over stores whose blessings share real opening and closing wording in English and Spanish.
+      - Every snippet is the exact stored words at its offset and paragraph. The reviewer checked this over 150 random stores, NFD text and surrogate pairs.
+    - **Screen** (`test/home_search_test.dart`, over the real home screen and a real SQLite store):
+      - opening, typing, grouping and collapsing;
+      - tapping through to the right paragraph and to the top, on the person's own ring, a family member's ring and passed along;
+      - Back closes search first;
+      - a lock with results up leaves nothing in the widget or semantics tree;
+      - an edit to a passed-along draft opened from search is kept.
+      - Each fix from the reviews has a test that failed before it and passes after.
+    - **Screen reader:** the screen-reader test opens search, collapses a group, opens a result and closes search through semantics actions only.
+    - **Largest text and iPad:** the head and panel hold at 3.2× text, at 375 pt and on an iPad.
+    - **Focused tests at the end:** 408 of 408 across the search, store, home, screen-reader, largest-text, iPad, lock, receiving and strings files (one opt-in benchmark skipped). `flutter analyze` on every touched file is clean. The coordinator runs the gate.
+    - **iPhone simulator** (iPhone 17 Pro, a fresh install, `integration_test/search_shot_test.dart` run by `tool/search_shot.sh`, on `716d73f`; the last two engine commits change no screen): the icon, the field, matches grouped, a group collapsed, a match read at its paragraph, Back closing search, and a lock with results up leaving nothing in the widget or semantics tree. Screenshots in `design/sim/search/ios/`.
+    - **Android emulator** (Pixel 3a, API 34, the same test; the emulator was given a screen-lock PIN for the run, since the app lock is on only with a passcode, and it was cleared after): the same steps, all passing. Screenshots in `design/sim/search/android/`.
+    - **Films to watch** (on `da31db7`, `integration_test/search_walkthrough_test.dart`, `tool/search_walkthrough.sh`; about 37 seconds each, at the coordinator's ask, kept in git though `design/sim/` otherwise is not): `design/sim/search/ios/search-walkthrough.mp4` and `design/sim/search/android/search-walkthrough.mp4`. They show "heal" typed letter by letter, a group collapsed and opened, a match read at its paragraph, "salud" finding English blessings, Close and the lock.
+  - **Not proven:**
+    - Anything on a real phone: VoiceOver and TalkBack themselves, a real keyboard's learning, speed on a phone, the bundled SQLite build on a device (3.53.4 on this Mac; contentless delete needs 3.43 or later).
+    - Search on the Pixel 10 Pro emulator: its storage is full, so the app would not install.
+    - That a file arriving while search was opened again shows its sheet in front (the fix was reasoned from the reviewer's reproduction; no test drives a held file fetch).
+  - **Left open:**
+    - **A deleted blessing's words stay in the store file's free pages** (and the WAL until a checkpoint) until SQLite reuses them or a vacuum. They cannot be searched or read through the app. It was already so for every table before search; `PRAGMA secure_delete` and a checkpoint after a delete would close it for the whole store.
+    - **If the index merge after a delete fails** (another writer holds the file), the merge is not retried; the blessing is still never found, and the next merge drops its words.
+    - **Set phrases, from the last review (low):**
+      - "Father in Heaven" and "Padre en los cielos" are not treated as set phrases, so "dad" finds a blessing whose only father is "your Father in Heaven". With the punctuation gone it reads the same as "your father. In heaven…", which must be found.
+      - A set phrase split across two paragraphs ("Heavenly" ending one, "Father" opening the next) can still be marked in a snippet.
+      - A blessing renamed in the moment a list search reads its candidates can be missed by that one search; the next one finds it.
+      - "dad" on a store of 500 blessings that nearly all say "Heavenly Father" takes about 150 ms on this Mac, as each candidate is read to look past the phrase. Precomputing which blessings use the words outside a set phrase would make it fast.
+    - **"blesing"** (7 letters, one missing) is not mended in a store where most blessings say "blessing": it has the shape of a real word one letter off a common one ("sealing", "healing").
+    - **Newer emoji** (🥰 🤍 🥺) count as letters in SQLite's tokenizer, so "🤍Sanidad" typed or pasted is not found by "sanidad". Speech never writes emoji.
+    - **A delete that fails** now throws only its code (as do the store's reads), but the reading page does not yet tell the person; this predates search.
+  - **Questions for Noah:**
+    - Whether drafts and blessings passed along should be in the results (they are now, marked).
+    - The word list: whether its groups are the ones families would want, and whether any belong out (it lives in one file, `lib/search/related_words.dart`).
+    - "Sin coincidencias" or "No se encontraron coincidencias".
+
 - **The seven findings left open from the review of the speech lane's last two commits are fixed: four in polish's check and three in the Android model download (from the coordinator's brief).** Codex workers built the first fixes. Each round then had a review by a provider that had not built it: Claude Opus reviewed Codex's work, and Codex reviewed the follow-ups the Claude lane lead built. Nothing was pushed, built for release or submitted.
   - **Polish (`lib/polish/model_check.dart`, `lib/polish/model.dart`):**
     - **A rotation wholly inside one homophone group is a move** (`c50567d`). "write … right … rite" becomes "right … rite … write" is refused. Mending two words both ways round ("your"↔"you're") still passes.
