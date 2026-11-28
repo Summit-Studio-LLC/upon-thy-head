@@ -65,9 +65,13 @@ class PillBtn extends StatefulWidget {
     this.fadeLabel = false,
     this.enabled,
     this.semanticsLabel,
+    this.trailing,
   });
 
   final String label;
+
+  /// Drawn after the label, on its line (search's turning arrow).
+  final Widget? trailing;
   final Palette palette;
   final PillKind kind;
 
@@ -130,9 +134,9 @@ class _PillBtnState extends State<PillBtn> {
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: FittedBox(
               fit: BoxFit.scaleDown,
-              child: widget.fadeLabel
+              child: _withTrailing(widget.fadeLabel
                   ? SwapText(widget.label, style: sans(widget.fontSize, widget.fontSize * 1.25, fg, weight: FontWeight.w500, tracking: -.005))
-                  : Text(widget.label, style: sans(widget.fontSize, widget.fontSize * 1.25, fg, weight: FontWeight.w500, tracking: -.005)),
+                  : Text(widget.label, style: sans(widget.fontSize, widget.fontSize * 1.25, fg, weight: FontWeight.w500, tracking: -.005))),
             ),
           ),
         ),
@@ -140,6 +144,11 @@ class _PillBtnState extends State<PillBtn> {
       ),
       ),
     );
+  }
+
+  Widget _withTrailing(Widget label) {
+    final trailing = widget.trailing;
+    return trailing == null ? label : Row(mainAxisSize: MainAxisSize.min, children: [label, trailing]);
   }
 }
 
