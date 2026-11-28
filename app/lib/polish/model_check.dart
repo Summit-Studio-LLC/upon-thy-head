@@ -49,6 +49,8 @@ class ModelCheck {
     final replaced = <String>{};
     final soundReplaced = <String, Set<String>>{};
     final substituted = List<bool>.filled(a.length, false);
+    // the replacement of each substituted word is a word of the blessing's details
+    final toName = List<bool>.filled(a.length, false);
     bool sounds(String x, String y) => homophones[lang]!.any((set) => set.contains(x) && set.contains(y));
     for (final o in ops) {
       // a spoken word the answer leaves out may be the one it moved ("sight" taken from the end and
@@ -58,6 +60,7 @@ class ModelCheck {
       final from = _fold(a[o.i].text), to = _fold(b[o.j].text);
       if (from == to) continue;
       substituted[o.i] = true;
+      toName[o.i] = nameSet.contains(to);
       if (sounds(from, to)) {
         (soundReplaced[from] ??= {}).add(to);
       } else {
@@ -87,7 +90,10 @@ class ModelCheck {
           final from = _fold(a[o.i].text);
           final moved = to != from && (replaced.contains(to) ||
               soundReplaced.containsKey(to) && (!sounds(from, to) || soundRotation(from, to)));
-          final besideSwap = o.i > 0 && substituted[o.i - 1] || o.i + 1 < a.length && substituted[o.i + 1];
+          // A full name from the details can be misheard word by word ("anna gonsalez"); its words
+          // may stand side by side. Any other neighbouring change makes this a phrase.
+          bool rewrites(int k) => k >= 0 && k < a.length && substituted[k] && !(nameSet.contains(to) && toName[k]);
+          final besideSwap = rewrites(o.i - 1) || rewrites(o.i + 1);
           if (!moved && _swapOk(a[o.i].text, b[o.j].text, lang, nameSet, before, besideSwap: besideSwap)) {
             word[o.i] = b[o.j].text;
           } else {
@@ -120,8 +126,7 @@ class ModelCheck {
       if (now == null) continue;
       // A sign belongs to the number even with a space after it. A point touching the number
       // belongs to it too: "- 5", "-.5" and ".5" are not "5".
-      final sign = RegExp(r'(?:[-−+±]\s*|[.,])$');
-      if (i + 1 < a.length && isNumber(a[i + 1].text) && (sign.hasMatch(was) || sign.hasMatch(now))) continue;
+      if (i + 1 < a.length && isNumber(a[i + 1].text) && (_sign.hasMatch(was) || _sign.hasMatch(now))) continue;
       final g = _gapOk(was, now, edge: i < 0 || i + 1 >= a.length);
       if (g != null && g != was) gap[i + 1] = g;
     }
@@ -219,6 +224,9 @@ class ModelCheck {
     return g;
   }
 
+  // a sign before a number, a dash typed as a minus among them ("–5")
+  static final _sign = RegExp(r'(?:[-−–—+±]\s*|[.,])$');
+
   // punctuation and spaces only: no letters, digits, markup or symbols
   static final _gapChars = RegExp(r'^[\s.,;:!?¿¡…"“”‘’«»()\-–—]*$');
 
@@ -304,8 +312,9 @@ class ModelCheck {
 
   // A joined Spanish ordinal still names a number, as in "vigesimoprimer".
   static final _joinedSpanishOrdinal = RegExp(
-    r'^(?:decim|vigesim|trigesim|cuadragesim|quincuagesim|sexagesim|septuagesim|octogesim|nonagesim)[oa]'
-    r'(?:primer[oa]?|segund[oa]|tercer[oa]?|cuart[oa]|quint[oa]|sext[oa]|septim[oa]|octav[oa]|noven[oa])$',
+    r'^(?:decim|vigesim|trigesim|cuadragesim|quincuagesim|sexagesim|septuagesim|octogesim|nonagesim)'
+    // "octavo" takes the joining vowel's place ("decimoctavo"); "nono" is an old form of "noveno"
+    r'(?:[oa](?:primer[oa]?|segund[oa]|tercer[oa]?|cuart[oa]|quint[oa]|sext[oa]|septim[oa]|octav[oa]|noven[oa]|non[oa])|octav[oa])$',
   );
 
   /// [w] is already folded. "teenth" words are the teen number plus th

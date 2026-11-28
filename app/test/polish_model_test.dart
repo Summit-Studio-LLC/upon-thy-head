@@ -264,6 +264,17 @@ void main() {
       expect(applied(s, check(s, m)), s);
     });
 
+    test('a dash used as a minus is neither dropped nor added', () {
+      for (final (s, m) in [
+        ('The cold will be –5 degrees this winter ahead.', 'The cold will be 5 degrees this winter ahead.'),
+        ('The cold will be – 5 degrees this winter ahead.', 'The cold will be 5 degrees this winter ahead.'),
+        ('The cold will be 5 degrees this winter ahead.', 'The cold will be –5 degrees this winter ahead.'),
+        ('The cold will be 5 degrees this winter ahead.', 'The cold will be —5 degrees this winter ahead.'),
+      ]) {
+        expect(applied(s, check(s, m)), s, reason: m);
+      }
+    });
+
     test('a joined Spanish ordinal stays', () {
       const s = 'Celebrarás tu vigesimoprimer cumpleaños con tu familia.';
       const m = 'Celebrarás tu trigesimoprimer cumpleaños con tu familia.';
@@ -274,6 +285,16 @@ void main() {
       const s = 'Celebrarás tu decimotercera fiesta con tu familia.';
       const m = 'Celebrarás tu decimotercero fiesta con tu familia.';
       expect(applied(s, check(s, m, lang: 'es')), s);
+    });
+
+    test('a joined Spanish ordinal on octavo or nono stays', () {
+      for (final (s, m) in [
+        ('Celebrarás tu vigesimoctavo cumpleaños con tu familia.', 'Celebrarás tu trigesimoctavo cumpleaños con tu familia.'),
+        ('Celebrarás tu decimoctava fiesta con tu familia.', 'Celebrarás tu decimoctavo fiesta con tu familia.'),
+        ('Celebrarás tu vigesimonono cumpleaños con tu familia.', 'Celebrarás tu trigesimonono cumpleaños con tu familia.'),
+      ]) {
+        expect(applied(s, check(s, m, lang: 'es')), s, reason: m);
+      }
     });
 
     test('a Spanish ordinal written as two words stays', () {
@@ -298,6 +319,15 @@ void main() {
       const s = 'I bless you to find a safe harbor in the years ahead.';
       const m = 'I bless you to find a sane barber in the years ahead.';
       expect(applied(s, check(s, m)), s);
+    });
+
+    test('a full name from the details, misheard in both words, is mended', () {
+      const s = 'I lay my hands upon your head anna gonsalez and bless you with peace.';
+      final r = applied(s, check(s, 'I lay my hands upon your head, Ana Gonzalez, and bless you with peace.', names: {'Ana', 'Gonzalez'}));
+      expect(r, contains('Ana Gonzalez'));
+      // but a word of the details is no cover for a rewrite beside it
+      const t = 'I bless you to find a safe harbor in the years ahead.';
+      expect(applied(t, check(t, 'I bless you to find a sane Barber in the years ahead.', names: {'Barber'})), t);
     });
 
     test('a homophone passes beside a refused spelling-distance mend', () {
