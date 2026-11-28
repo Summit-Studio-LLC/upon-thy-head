@@ -178,6 +178,50 @@ class ModelStoreTest {
     }
 
     @Test
+    fun replacedWorkerCannotReportAProblemAfterRemove() {
+        val response = WorkerGate()
+        val platform = TestPlatform(folder.root) { Response(404) }
+        val store = ModelStore(platform, {}) { point ->
+            if (point == ModelStore.Checkpoint.RESPONSE_OWNED) response.pause()
+        }
+        store.download(spec)
+        val worker = platform.nextRequestWorker()
+        try {
+            // The worker owns its 404 but has not yet said so; Settings removes the model.
+            response.awaitArrival()
+            store.remove(spec)
+            response.release()
+            worker.finish()
+
+            assertEquals("absent", store.describe(spec)["state"])
+            assertEquals(null, store.describe(spec)["problem"])
+        } finally {
+            response.release()
+            worker.finish()
+        }
+    }
+
+    @Test
+    fun sized200EndingShortIsResumed() {
+        // A stack that ends a cut-off sized body without an error must not stop the download.
+        val ranges = mutableListOf<String?>()
+        val requests = AtomicInteger()
+        val platform = TestPlatform(folder.root) {
+            when (requests.incrementAndGet()) {
+                1 -> Response(200, model.copyOf(64).inputStream(), spec.bytes) { ranges.add(it) }
+                2 -> Response(206, model.copyOfRange(64, model.size).inputStream()) { ranges.add(it) }
+                else -> throw InterruptedException()
+            }
+        }
+        val store = ModelStore(platform, {})
+        store.download(spec)
+        platform.nextRequestWorker().finish()
+
+        assertEquals(listOf(null, "bytes=64-"), ranges)
+        assertArrayEquals(model, store.ready(spec)?.readBytes())
+    }
+
+    @Test
     fun short200WithoutContentLengthStopsAsServerProblem() {
         val short = model.copyOf(64)
         val store = downloadWithResponses(

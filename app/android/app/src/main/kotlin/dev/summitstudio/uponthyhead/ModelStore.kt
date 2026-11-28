@@ -158,6 +158,10 @@ class ModelStore internal constructor(
         if (!ownsDownload()) throw InterruptedException()
     }
 
+    // A replaced worker may still be on its way out; only the owner says why the download stopped,
+    // or a Remove would be followed by "could not be found" on the screen.
+    private fun stopped(why: String) = synchronized(this) { if (ownsDownload()) problem = why }
+
     private fun run(spec: Spec) {
         var wait = 2000L
         var startedOver = false
@@ -168,15 +172,15 @@ class ModelStore internal constructor(
                     startedOver = true // fetch only asks to start over after a 416
                     wait = 2000L
                 } catch (e: RoomException) {
-                    problem = "room"
+                    stopped("room")
                     Log.w(TAG, "not enough room: ${e.message}")
                     break
                 } catch (e: ChecksumException) {
-                    problem = "checksum"
+                    stopped("checksum")
                     Log.w(TAG, "refused: ${e.message}")
                     break
                 } catch (e: ServerException) {
-                    problem = "server"
+                    stopped("server")
                     Log.w(TAG, "server: ${e.message}")
                     break
                 } catch (e: IOException) {
@@ -286,15 +290,15 @@ class ModelStore internal constructor(
                             if (have > spec.bytes) break
                             send(spec)
                         }
-                        synchronized(this) {
-                            checkOwner()
-                            out.fd.sync()
-                        }
+                        // Not under the lock: a flush changes no bytes, and a replaced worker's stream is
+                        // on the piece Cancel removed, so Download on the main thread need not wait.
+                        out.fd.sync()
                     }
                 }
-                // A whole response that ends cleanly is the server's file, even without a length.
-                // A broken connection throws during the read, so it can still be resumed.
-                if (code == 200 && have < spec.bytes) {
+                // A whole response with no length that ends cleanly is the server's file. A broken
+                // connection throws during the read of a sized or chunked body, and a sized one that
+                // ends short (the size was checked above) is resumed.
+                if (code == 200 && c.contentLengthLong < 0 && have < spec.bytes) {
                     throw ServerException("HTTP 200 ended at $have of ${spec.bytes}")
                 }
             } finally {
