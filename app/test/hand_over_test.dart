@@ -277,7 +277,7 @@ void main() {
       expect((old.title, old.rawText, old.keptBy), ('Comfort', 'I bless you', ''));
       db = sqlite3.open(path);
       expect(db.userVersion, SqliteBlessingStore.schemaVersion);
-      expect(SqliteBlessingStore.schemaVersion, 10);
+      expect(SqliteBlessingStore.schemaVersion, 11);
       db.close();
 
       // both round trip

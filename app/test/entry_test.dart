@@ -172,8 +172,8 @@ void main() {
       expect(b.rawText, 'I bless you');
       await s.close();
       db = sqlite3.open(path);
-      expect(db.userVersion, 10);
-      expect(SqliteBlessingStore.schemaVersion, 10);
+      expect(db.userVersion, 11);
+      expect(SqliteBlessingStore.schemaVersion, 11);
       db.close();
     });
 
