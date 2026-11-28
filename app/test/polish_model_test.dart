@@ -294,6 +294,18 @@ void main() {
       expect(applied(s, check(s, m)), s);
     });
 
+    test('neighbouring spelling-distance mends stay as spoken', () {
+      const s = 'I bless you to find a safe harbor in the years ahead.';
+      const m = 'I bless you to find a sane barber in the years ahead.';
+      expect(applied(s, check(s, m)), s);
+    });
+
+    test('a homophone passes beside a refused spelling-distance mend', () {
+      const s = 'You will find a sage peace of advice in the years ahead.';
+      const m = 'You will find a safe piece of advice in the years ahead.';
+      expect(applied(s, check(s, m)), 'You will find a sage piece of advice in the years ahead.');
+    });
+
     test('a phrase for a phrase', () {
       const s = 'and I say these things in the name of Jesus Christ amen';
       final r = applied(s, check(s, 'And I say these words in the holy name of Jesus Christ. Amen.'));

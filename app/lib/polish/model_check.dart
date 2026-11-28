@@ -48,6 +48,7 @@ class ModelCheck {
     // replaces elsewhere is refused too; the words then stay as spoken.
     final replaced = <String>{};
     final soundReplaced = <String, Set<String>>{};
+    final substituted = List<bool>.filled(a.length, false);
     bool sounds(String x, String y) => homophones[lang]!.any((set) => set.contains(x) && set.contains(y));
     for (final o in ops) {
       // a spoken word the answer leaves out may be the one it moved ("sight" taken from the end and
@@ -56,6 +57,7 @@ class ModelCheck {
       if (o.kind != _Op.swap) continue;
       final from = _fold(a[o.i].text), to = _fold(b[o.j].text);
       if (from == to) continue;
+      substituted[o.i] = true;
       if (sounds(from, to)) {
         (soundReplaced[from] ??= {}).add(to);
       } else {
@@ -85,7 +87,8 @@ class ModelCheck {
           final from = _fold(a[o.i].text);
           final moved = to != from && (replaced.contains(to) ||
               soundReplaced.containsKey(to) && (!sounds(from, to) || soundRotation(from, to)));
-          if (!moved && _swapOk(a[o.i].text, b[o.j].text, lang, nameSet, before)) {
+          final besideSwap = o.i > 0 && substituted[o.i - 1] || o.i + 1 < a.length && substituted[o.i + 1];
+          if (!moved && _swapOk(a[o.i].text, b[o.j].text, lang, nameSet, before, besideSwap: besideSwap)) {
             word[o.i] = b[o.j].text;
           } else {
             rough[o.i] = true;
@@ -245,7 +248,7 @@ class ModelCheck {
   /// One word for another: allowed when it was plainly misheard, and it is no number, no scripture
   /// word, and no name the blessing's details do not hold.
   /// [before] is the spoken gap before the word, null at the start.
-  static bool _swapOk(String was, String now, String lang, Set<String> names, String? before) {
+  static bool _swapOk(String was, String now, String lang, Set<String> names, String? before, {required bool besideSwap}) {
     final w = _fold(was), n = _fold(now);
     if (w == n) return true; // only accents: "esta" → "está"
     if (isScripture(was, lang) || isScripture(now, lang)) return false;
@@ -258,8 +261,10 @@ class ModelCheck {
     final capNow = _startsUpper(now), capWas = _startsUpper(was) && was != 'I';
     final midSentence = before != null && !_sentenceBreak(before);
     if ((capNow || capWas) && midSentence && !nameNow) return false;
+    if (!nameNow && homophones[lang]!.any((set) => set.contains(w) && set.contains(n))) return true;
+    // Close spellings alone can make a rewritten phrase look like separate mishearings.
+    if (besideSwap) return false;
     if (nameNow) return _distance(w, n) <= math.max(2, (math.max(w.length, n.length) * .5).floor());
-    if (homophones[lang]!.any((set) => set.contains(w) && set.contains(n))) return true;
     final d = _distance(w, n), len = math.max(w.length, n.length);
     return d <= 1 && len >= 3 || d <= 2 && len >= 5 && d / len <= .34;
   }
