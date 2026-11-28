@@ -12,7 +12,7 @@ void main() {
     'salud',
     'enfermedad',
     'fiebre',
-    'gripe',
+    'influenza',
     'cirugía',
     'médico',
     'clínica',
@@ -35,6 +35,7 @@ void main() {
     'padre',
     'abuelo',
     'niño',
+    'hija',
     'bebé',
     'nacimiento',
     'embarazo',
@@ -85,15 +86,57 @@ void main() {
   test('the small list has distinct bilingual groups', () {
     expect(File('lib/search/related_words.dart').lengthSync(), lessThan(8 * 1024));
     final words = <String>{};
-    final entry = RegExp(r'^\p{L}+( \p{L}+)*$', unicode: true);
+    final entry = RegExp(r'^\p{L}+(?:\*|(?: \p{L}+)*)$', unicode: true);
     for (final group in relatedWords) {
       expect(spanish, isNot(contains(group.first)));
       expect(group.where(spanish.contains), hasLength(1), reason: group.first);
       for (final word in group) {
         expect(word, matches(entry));
-        expect(words.add(unaccented(word)), isTrue, reason: word);
+        expect(words.add(unaccented(word.replaceFirst(RegExp(r'\*$'), ''))), isTrue, reason: word);
       }
     }
+  });
+
+  test('ambiguous forms are dropped and inflections are listed explicitly', () {
+    final entries = relatedWords.expand((group) => group).toSet();
+    expect(
+      entries,
+      containsAll([
+        'familias',
+        'bebés',
+        'tribus',
+        'births',
+        'daughters',
+        'hijas',
+        'worries',
+        'worried',
+        'escritura',
+        'dies',
+        'jobs',
+        'moms',
+        'dads',
+      ]),
+    );
+    expect(
+      entries.intersection({
+        'gift',
+        'spirit',
+        'espíritu',
+        'rest',
+        'sueño',
+        'work',
+        'sabia',
+        'operation',
+        'operar',
+        'llamado',
+        'llamada',
+        'confirmed',
+        'gripe',
+      }),
+      isEmpty,
+    );
+    final daughters = relatedWords.singleWhere((group) => group.contains('daughter'));
+    expect(daughters, unorderedEquals(['daughter', 'hija', 'hijas', 'daughters']));
   });
 
   test('the stored English anchors are found by all written and unaccented aliases', () async {
@@ -118,7 +161,8 @@ void main() {
 
     final search = KeywordSearchSource(store);
     for (final group in relatedWords) {
-      for (final word in group) {
+      for (final entry in group) {
+        final word = entry.replaceFirst(RegExp(r'\*$'), '');
         for (final query in {word, unaccented(word)}) {
           final hits = await search.find(query, limit: BlessingSearch.groups);
           expect(hits.map((hit) => hit.blessingId), contains(group.first), reason: query);

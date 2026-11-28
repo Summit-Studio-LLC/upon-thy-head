@@ -255,15 +255,14 @@ void main() {
     final search = BlessingSearch(store);
     await store.create(make('words')..rawText = 'Bendición niño healing priesthood renewal');
     await store.create(make('title')..title = 'Renewal');
-    await store.create(make('exact')..title = 'Prieshtood');
     Future<List<String>> ids(String q) async => (await search.search(q)).map((group) => group.blessing.id).toList();
 
     for (final query in ['bendicion', 'bendición', 'Nino', 'heal', 'preisthood', 'preistood']) {
       expect(await ids(query), contains('words'));
     }
-    expect(await ids('prieshtood'), ['exact', 'words']);
-    final ranked = await KeywordSearchSource(store).find('prieshtood', limit: 2);
-    expect(ranked.first.score, greaterThan(ranked.last.score));
+    expect(await ids('prieshtood'), ['words']);
+    await store.create(make('exact')..title = 'Prieshtood');
+    expect(await ids('prieshtood'), ['exact']);
     expect(await ids('renewal'), ['title', 'words']);
     for (final query in ['"', '*', 'AND', 'NEAR(', '-', ':', '🌙', '" OR title:*']) {
       await ids(query);
@@ -315,21 +314,24 @@ void main() {
   test('strict, typo and related hits keep their tiers and BM25 order within each tier', () async {
     final store = SqliteBlessingStore.open(path);
     addTearDown(store.close);
-    await store.create(make('strict')..rawText = 'health');
     await store.create(make('typo')..rawText = 'healt');
     await store.create(make('related-title')..title = 'salud');
     await store.create(make('related-words')..rawText = 'salud');
     final source = KeywordSearchSource(store);
 
     final hits = await source.find('health', limit: 4);
-    expect(hits.map((hit) => hit.blessingId), ['strict', 'typo', 'related-title', 'related-words']);
+    expect(hits.map((hit) => hit.blessingId), ['typo', 'related-title', 'related-words']);
     for (var i = 1; i < hits.length; i++) {
       expect(hits[i - 1].score, greaterThan(hits[i].score));
     }
-    expect((await source.find('health', limit: 2)).map((hit) => hit.blessingId), ['strict', 'typo']);
+    expect((await source.find('health', limit: 2)).map((hit) => hit.blessingId), ['typo', 'related-title']);
+    await store.create(make('strict')..rawText = 'health');
+    expect((await source.find('health', limit: 4)).map((hit) => hit.blessingId), [
+      'strict', 'related-title', 'related-words',
+    ]);
   });
 
-  test('list prefixes require four typed letters and preserve every typed term', () async {
+  test('only marked aliases match prefixes and every typed term is required', () async {
     final store = SqliteBlessingStore.open(path);
     addTearDown(store.close);
     final search = BlessingSearch(store);
@@ -346,6 +348,85 @@ void main() {
     expect((await search.search('heal together')).map((r) => r.blessing.id), ['both']);
     expect((await search.search('peace')).map((r) => r.blessing.id), ['peace']);
     expect((await search.search('health')).map((r) => r.blessing.id), unorderedEquals(['both', 'one']));
+  });
+
+  test('typos require an absent prefix and use edit and document-count limits', () async {
+    final store = SqliteBlessingStore.open(path);
+    addTearDown(store.close);
+    for (final (id, words) in [
+      ('one', 'place crown abcdefghij mnopqrst lantern'),
+      ('two', 'place crown unrelated'),
+      ('three', 'place garden'),
+      ('four', 'river'),
+    ]) {
+      await store.create(make(id)..rawText = words);
+    }
+    final search = BlessingSearch(store);
+    Future<Iterable<String>> ids(String query) async => (await search.search(query)).map((r) => r.blessing.id);
+    expect(await ids('peace'), isEmpty); // 3 of 4 documents, despite repeated index columns.
+    expect(await ids('cron'), isEmpty); // Four letters cannot widen.
+    expect(await ids('crwon'), unorderedEquals(['one', 'two'])); // Exactly half is allowed.
+    expect(await ids('abcdefghxx'), ['one']); // Two substitutions.
+    expect(await ids('mnopqrxx'), isEmpty); // Eight letters allow one edit only.
+    expect(await ids('crwon garden'), isEmpty); // Every term is required in the same blessing.
+    await store.create(make('five')..rawText = 'crwonship');
+    expect(await ids('crwon crown'), isEmpty); // The prefix exists, in a different blessing.
+  });
+
+  test('the vocabulary is reused across reads and refreshed after local and external writes', () async {
+    final store = SqliteBlessingStore.open(path);
+    addTearDown(store.close);
+    await store.create(make('first')..rawText = 'Priesthood');
+    await store.create(make('second'));
+    final before = store.searchVocabulary().terms;
+    expect(before.singleWhere((entry) => entry.term == 'priesthood').documents, 1);
+    expect(store.searchVocabulary().terms, same(before));
+    final search = BlessingSearch(store);
+    expect((await search.search('prieshtood')).single.blessing.id, 'first');
+    expect(await search.search('lantren'), isEmpty);
+    expect(store.searchVocabulary().terms, same(before));
+
+    await store.writeWords('second', words: 'Lantern', status: WordsStatus.written);
+    final afterLocal = store.searchVocabulary().terms;
+    expect(afterLocal, isNot(same(before)));
+    expect((await search.search('lantren')).single.blessing.id, 'second');
+    expect(store.searchVocabulary().terms, same(afterLocal));
+
+    final other = SqliteBlessingStore.open(path);
+    addTearDown(other.close);
+    await other.update((await other.get('second'))!..rawText = 'Priesthood');
+    final afterExternal = store.searchVocabulary();
+    expect(afterExternal.terms, isNot(same(afterLocal)));
+    expect(afterExternal.blessingCount, 2);
+    expect(afterExternal.terms.singleWhere((entry) => entry.term == 'priesthood').documents, 2);
+    expect(await search.search('prieshtood'), isEmpty);
+    expect(await search.search('lantren'), isEmpty);
+  });
+
+  test('the list finds explicit inflections of short words and Spanish aliases', () async {
+    final store = SqliteBlessingStore.open(path);
+    addTearDown(store.close);
+    for (final (id, words) in [
+      ('anxiety', 'Worries about tomorrow. Worried all day.'),
+      ('scripture', 'Lee la escritura.'),
+      ('death', 'A tree dies.'),
+      ('job', 'Jobs with good pay.'),
+      ('mother', 'Moms at home.'),
+      ('father', 'Dads at home.'),
+    ]) {
+      await store.create(make(id)..rawText = words);
+    }
+    final source = KeywordSearchSource(store);
+    for (final (query, id) in [
+      ('ansiedad', 'anxiety'),
+      ('scripture', 'scripture'),
+      ('muerte', 'death'),
+      ('empleo', 'job'),
+      ('madre', 'mother'),
+      ('padre', 'father'),
+    ]) {
+      expect((await source.find(query, limit: 2)).single.blessingId, id, reason: query);
+    }
   });
 
   test('listed phrases widen in both directions as whole phrases', () async {

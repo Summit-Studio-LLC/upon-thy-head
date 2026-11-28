@@ -135,27 +135,52 @@ class KeywordSearchSource implements SearchSource {
   @override
   Future<List<SourceHit>> find(String query, {required int limit}) async {
     final words = _queryWords(query);
-    return _find(words, _queryTerms(words), limit).hits;
+    return (await _find(words, _queryTerms(words), limit)).hits;
   }
 
-  ({
-    List<SourceHit> hits,
-    Set<String> fuzzyIds,
-    Set<String> relatedIds,
-    List<_RelatedTerm> relatedTerms,
-  }) _find(List<String> words, List<_QueryTerm> terms, int limit) {
+  Future<({List<SourceHit> hits, Set<String> fuzzyIds, Set<String> relatedIds, List<_RelatedTerm> relatedTerms})> _find(
+    List<String> words,
+    List<_QueryTerm> terms,
+    int limit,
+  ) async {
     final hits = <SourceHit>[];
     final fuzzyIds = <String>{};
     final relatedIds = <String>{};
     var relatedTerms = <_RelatedTerm>[];
 
+    void addHit(({String id, double score}) row, double? previousScore, Set<String>? ids) {
+      // Keep scores in tier order even when a later match has higher BM25.
+      final score = previousScore == null ? row.score : previousScore * (row.score / (1 + row.score));
+      hits.add(SourceHit(row.id, score));
+      ids?.add(row.id);
+    }
+
     void addTier(String match, {Set<String>? ids}) {
       final previousScore = hits.lastOrNull?.score;
       for (final row in store.searchIndex(match, limit: limit - hits.length)) {
-        // Keep scores in tier order even when a later match has higher BM25.
-        final score = previousScore == null ? row.score : previousScore * (row.score / (1 + row.score));
-        hits.add(SourceHit(row.id, score));
-        ids?.add(row.id);
+        addHit(row, previousScore, ids);
+      }
+    }
+
+    Future<void> addRelatedTier(_RelatedQuery related, String earlier) async {
+      final match = '(${related.match}) NOT ($earlier)';
+      if (related.accentedClauses.isEmpty) {
+        addTier(match, ids: relatedIds);
+        return;
+      }
+      // Some folded hits may be the unaccented verb. Keep fetching in BM25 order if they fill a batch.
+      final previousScore = hits.lastOrNull?.score;
+      var read = 0;
+      for (var batch = limit - hits.length; ; batch *= 2) {
+        final rows = store.searchIndex(match, limit: batch);
+        for (final row in rows.skip(read)) {
+          final blessing = await store.get(row.id);
+          if (blessing == null || !related.matchesWrittenWords(blessing)) continue;
+          addHit(row, previousScore, relatedIds);
+          if (hits.length == limit) return;
+        }
+        if (rows.length < batch) return;
+        read = rows.length;
       }
     }
 
@@ -163,10 +188,11 @@ class KeywordSearchSource implements SearchSource {
       final strict = terms.map((term) => term.match).join(' AND ');
       addTier(strict);
       var earlier = strict;
-      if (hits.length < limit && terms.any((term) => term.edits > 0)) {
+      // A strict hit proves every typed term already has a prefix in the vocabulary.
+      if (hits.isEmpty && terms.any((term) => term.edits > 0)) {
         final vocabulary = store.searchVocabulary();
         for (final term in terms) {
-          term.expand(vocabulary);
+          term.expand(vocabulary.terms, vocabulary.blessingCount);
         }
         if (terms.any((term) => term.alternatives.isNotEmpty)) {
           final fuzzy = terms.map((term) => term.expandedMatch).join(' AND ');
@@ -178,7 +204,7 @@ class KeywordSearchSource implements SearchSource {
         final related = _relatedQuery(words);
         if (related != null) {
           relatedTerms = related.terms;
-          addTier('(${related.match}) NOT ($earlier)', ids: relatedIds);
+          await addRelatedTier(related, earlier);
         }
       }
     }
@@ -207,7 +233,7 @@ class BlessingSearch {
     final words = _queryWords(query);
     if (words.isEmpty) return [];
     final terms = _queryTerms(words);
-    final keyword = KeywordSearchSource(store)._find(words, terms, groups);
+    final keyword = await KeywordSearchSource(store)._find(words, terms, groups);
     final ranked = mergeRanked([
       keyword.hits,
       ...await Future.wait(extra.map((source) => source.find(query, limit: groups))),
@@ -233,7 +259,9 @@ class BlessingSearch {
 }
 
 // unicode61 uses letters, numbers and private-use characters, with these combining diacritics
-// ignored inside a word. Keep the original token offsets for marks on the reading page.
+// ignored inside a word. Newer emoji such as 🥰, 🤍 and 🥺 can count as letters in SQLite:
+// typing or pasting "🤍Sanidad" can hide it from "sanidad". Speech never writes emoji.
+// Keep the original token offsets for marks on the reading page.
 const _diacritics = r'\u0300-\u0304\u0306-\u030c\u030f\u0311\u031b\u0323-\u0328\u032d\u032e\u0330\u0331';
 const _wordCharacters = r'\p{L}\p{N}\p{Co}';
 final _words = RegExp('[$_wordCharacters][$_wordCharacters$_diacritics]*', unicode: true);
@@ -241,9 +269,9 @@ final _diacritic = RegExp('[$_diacritics]', unicode: true);
 final _asciiWord = RegExp(r'^[a-z0-9]+$');
 final _letters = RegExp(r'^\p{L}+$', unicode: true);
 
-// Latin-1, Extended-A, Extended-B and Extended Additional as folded by unicode61. Ligatures and letters
+// Latin and Greek forms folded by unicode61. Ligatures and letters
 // such as ß, ø and ł stay distinct in SQLite, so they stay distinct here too.
-const _latinFolds = {
+const _folds = {
   'a': 'àáâãäåāăąǎǟǻȁȃȧḁạảấầẩẫậắằẳẵặ',
   'b': 'ḃḅḇ',
   'c': 'çćĉċčḉ',
@@ -269,11 +297,18 @@ const _latinFolds = {
   'x': 'ẋẍ',
   'y': 'ýÿŷȳẏẙỳỵỷỹ',
   'z': 'źżžẑẓẕ',
+  'β': 'ϐ',
+  'θ': 'ϑ',
+  'φ': 'ϕ',
+  'π': 'ϖ',
+  'κ': 'ϰ',
+  'ρ': 'ϱ',
+  'ε': 'ϵ',
   'μ': 'µ',
   'σ': 'ς',
 };
 final _foldedCodePoints = {
-  for (final entry in _latinFolds.entries)
+  for (final entry in _folds.entries)
     for (final rune in entry.value.runes) rune: entry.key.runes.single,
 };
 
@@ -290,18 +325,17 @@ List<_QueryTerm> _queryTerms(List<String> words) => [for (final word in words.to
 String _quote(String word) => '"${word.replaceAll('"', '""')}"';
 
 class _RelatedTerm {
-  _RelatedTerm(this.words, {required this.prefix});
+  _RelatedTerm(this.words, {required this.prefix, this.writtenWord});
 
   factory _RelatedTerm.fromList(String entry) {
-    final words = _queryWords(entry);
-    // Keep "paz" away from Pazmiño, "christ" from Christmas, and "salud" from saludos.
-    const wholeWords = {'christ', 'salud'};
-    final prefix = words.length == 1 && words.single.runes.length >= 4 && !wholeWords.contains(words.single);
-    return _RelatedTerm(words, prefix: prefix);
+    // SQLite folds bebé and bebés to forms of the verb beber.
+    final writtenWord = entry == 'bebé' || entry == 'bebés' ? entry : null;
+    return _RelatedTerm(_queryWords(entry), prefix: entry.endsWith('*'), writtenWord: writtenWord);
   }
 
   final List<String> words;
   final bool prefix;
+  final String? writtenWord;
 
   String get match {
     final quoted = _quote(words.join(' '));
@@ -310,13 +344,13 @@ class _RelatedTerm {
     return prefix ? '$quoted*' : quoted;
   }
 
-  bool matchesAt(List<String> tokens, int start) {
+  bool matchesAt(List<String> tokens, int start, {String? written}) {
     if (prefix) return tokens[start].startsWith(words.single);
     if (start + words.length > tokens.length) return false;
     for (var i = 0; i < words.length; i++) {
       if (tokens[start + i] != words[i]) return false;
     }
-    return true;
+    return writtenWord == null || written?.toLowerCase().replaceAll('e\u0301', 'é') == writtenWord;
   }
 }
 
@@ -324,15 +358,67 @@ final _relatedGroups = [
   for (final group in relatedWords) group.map(_RelatedTerm.fromList).toList(),
 ];
 
+final _relatedWords = {
+  for (final group in _relatedGroups)
+    for (final term in group)
+      if (term.words.length == 1) term.words.single: group,
+};
+
 final _relatedPhrases = {
   for (final group in _relatedGroups)
     for (final term in group)
       if (term.words.length > 1) term: group,
 };
 
-({String match, List<_RelatedTerm> terms})? _relatedQuery(List<String> words) {
-  final clauses = <String>{};
-  final snippetTerms = <_RelatedTerm>[];
+const _relatedColumns = '{title words spoken tags}';
+
+class _RelatedQuery {
+  _RelatedQuery(this.clauses)
+    : accentedClauses = [
+        for (final clause in clauses)
+          if (clause.any((term) => term.writtenWord != null)) clause,
+      ];
+
+  final List<List<_RelatedTerm>> clauses;
+  final List<List<_RelatedTerm>> accentedClauses;
+
+  List<_RelatedTerm> get terms => clauses.expand((clause) => clause).toList();
+
+  String get match {
+    final clausesMatch = clauses.map((clause) {
+      if (clause.length == 1) return clause.single.match;
+      return '(${clause.map((term) => term.match).join(' OR ')})';
+    }).toSet();
+    return '$_relatedColumns : (${clausesMatch.join(' AND ')})';
+  }
+
+  bool matchesWrittenWords(Blessing blessing) {
+    final remaining = accentedClauses.toList();
+    for (final (text, tag) in [
+      if (!Strings.isUntitled(blessing.title)) (blessing.title, false),
+      (blessing.words, false),
+      if (blessing.keptChanges > 0) (blessing.rawText, false),
+      for (final tag in blessing.tags) (tag, true),
+    ]) {
+      final written = [for (final word in _words.allMatches(text)) word[0]!];
+      final tokens = written.map(_fold).toList();
+      remaining.removeWhere((clause) {
+        for (final (index, word) in written.indexed) {
+          for (final term in clause) {
+            if (tag && term.words.length > 1) continue;
+            if (term.matchesAt(tokens, index, written: word)) return true;
+          }
+        }
+        return false;
+      });
+      if (remaining.isEmpty) return true;
+    }
+    return false;
+  }
+}
+
+_RelatedQuery? _relatedQuery(List<String> words) {
+  final clauses = <List<_RelatedTerm>>[];
   var widened = false;
   for (var start = 0; start < words.length;) {
     _RelatedTerm? phrase;
@@ -345,28 +431,17 @@ final _relatedPhrases = {
     final word = words[start];
     final typed = phrase ?? _RelatedTerm([word], prefix: true);
     start += typed.words.length;
-    final allowPrefix = word.runes.length >= 4;
-    final groups = phrase != null
-        ? [_relatedPhrases[phrase]!]
-        : _relatedGroups.where(
-            (group) => group.any(
-              (term) => term.words.length == 1 &&
-                  (term.words.single == word || (allowPrefix && term.words.single.startsWith(word))),
-            ),
-          );
+    final group = phrase == null ? _relatedWords[word] : _relatedPhrases[phrase];
     final alternatives = {typed.match: typed};
-    for (final group in groups) {
-      for (final alias in group) {
-        if (alias.words.length == 1 && typed.prefix && alias.words.single.startsWith(word)) continue;
-        alternatives[alias.match] = alias;
-      }
+    for (final alias in group ?? const <_RelatedTerm>[]) {
+      if (alias.words.length == 1 && typed.prefix && alias.words.single.startsWith(word)) continue;
+      alternatives[alias.match] = alias;
     }
     widened |= alternatives.length > 1;
-    snippetTerms.addAll(alternatives.values);
-    clauses.add(alternatives.length == 1 ? typed.match : '(${alternatives.keys.join(' OR ')})');
+    clauses.add(alternatives.values.toList());
   }
 
-  return widened ? (match: clauses.join(' AND '), terms: snippetTerms) : null;
+  return widened ? _RelatedQuery(clauses) : null;
 }
 
 class _QueryTerm {
@@ -376,22 +451,31 @@ class _QueryTerm {
   final List<int> codes;
   final alternatives = <String>{};
 
-  int get edits => codes.length < 4 || !_letters.hasMatch(word) ? 0 : (codes.length >= 8 ? 2 : 1);
+  int get edits => codes.length < 5 || !_letters.hasMatch(word) ? 0 : (codes.length >= 9 ? 2 : 1);
 
-  String get match => '${_quote(word)}*';
+  // Cristo is a whole name. Leave Cristóbal to someone actually typing its stem.
+  bool get _wholeName => word == 'cristo';
+
+  String get match {
+    final quoted = _quote(word);
+    if (_wholeName) return '($_relatedColumns : $quoted* OR {giver recipient family} : $quoted)';
+    return '$quoted*';
+  }
 
   String get expandedMatch => alternatives.isEmpty ? match : '($match OR ${alternatives.map(_quote).join(' OR ')})';
 
-  bool matches(String token, {required bool fuzzy}) =>
-      token.startsWith(word) || (fuzzy && alternatives.contains(token));
+  bool matches(String token, {required bool fuzzy, required bool name}) =>
+      (name && _wholeName ? token == word : token.startsWith(word)) || (fuzzy && alternatives.contains(token));
 
-  void expand(List<String> vocabulary) {
+  void expand(List<({String term, int documents})> vocabulary, int blessingCount) {
     final limit = edits;
-    if (limit == 0) return;
-    for (final candidate in vocabulary) {
-      if (candidate.startsWith(word)) continue;
+    if (limit == 0 || vocabulary.any((entry) => entry.term.startsWith(word))) return;
+    for (final entry in vocabulary) {
+      final candidate = entry.term;
+      if (entry.documents * 2 > blessingCount || (candidate.runes.length - codes.length).abs() > limit) continue;
+      // Some index tokens (for example those with newer emoji) have no corresponding word to mark.
+      if (_words.matchAsPrefix(candidate)?.end != candidate.length) continue;
       final other = candidate.runes.toList();
-      if ((other.length - codes.length).abs() > limit) continue;
       if (_oneEdit(codes, other) || (limit == 2 && _withinTwoEdits(codes, other))) {
         alternatives.add(candidate);
       }
@@ -476,20 +560,23 @@ class _Snippets {
       final spoken = b.rawText.split(separator).map((s) => s.trim()).where((s) => s.isNotEmpty);
       _paragraphs(SearchField.spoken, spoken, omitted: readMatches);
     }
-    _field(SearchField.from, b.from);
-    _field(SearchField.recipient, b.recipient);
+    if (related.isEmpty) {
+      _field(SearchField.from, b.from);
+      _field(SearchField.recipient, b.recipient);
+    }
     for (final tag in b.tags) {
       _field(SearchField.tags, tag);
     }
-    if (person != null) _field(SearchField.family, person);
+    if (person != null && related.isEmpty) _field(SearchField.family, person);
   }
 
   void _paragraphs(SearchField field, Iterable<String> values, {Set<String>? matched, Set<String>? omitted}) {
     // SQLite sees the whole field. A phrase can span a paragraph break, while a snippet cannot.
     if (related.any((term) => term.words.length > 1)) {
       final paragraphs = [for (final text in values) (text: text, words: _words.allMatches(text).toList())];
-      final tokens = [for (final paragraph in paragraphs) for (final word in paragraph.words) _fold(word[0]!)];
-      final matches = _relatedMatches(tokens, related);
+      final words = [for (final paragraph in paragraphs) ...paragraph.words];
+      final tokens = [for (final word in words) _fold(word[0]!)];
+      final matches = _relatedMatches(words, tokens, related);
       var start = 0;
       for (final (index, paragraph) in paragraphs.indexed) {
         final end = start + paragraph.words.length;
@@ -509,12 +596,12 @@ class _Snippets {
     }
   }
 
-  Set<int> _relatedMatches(List<String> tokens, Iterable<_RelatedTerm> alternatives) {
+  Set<int> _relatedMatches(List<RegExpMatch> words, List<String> tokens, Iterable<_RelatedTerm> alternatives) {
     final matches = <int>{};
     var through = 0;
     for (var index = 0; index < tokens.length; index++) {
       for (final term in alternatives) {
-        if (term.matchesAt(tokens, index)) through = math.max(through, index + term.words.length);
+        if (term.matchesAt(tokens, index, written: words[index][0])) through = math.max(through, index + term.words.length);
       }
       if (index < through) matches.add(index);
     }
@@ -526,11 +613,12 @@ class _Snippets {
     final tokens = [for (final word in words) _fold(word[0]!)];
     final relatedMatches = related.isEmpty
         ? null
-        : _relatedMatches(tokens, field == SearchField.tags ? related.where((term) => term.words.length == 1) : related);
+        : _relatedMatches(words, tokens, field == SearchField.tags ? related.where((term) => term.words.length == 1) : related);
+    final name = field == SearchField.from || field == SearchField.recipient || field == SearchField.family;
     final matches = <int>[];
     for (final (index, folded) in tokens.indexed) {
       if (omitted?.contains(folded) ?? false) continue;
-      if (relatedMatches?.contains(index) ?? terms.any((term) => term.matches(folded, fuzzy: fuzzy))) {
+      if (relatedMatches?.contains(index) ?? terms.any((term) => term.matches(folded, fuzzy: fuzzy, name: name))) {
         matches.add(index);
         matched?.add(folded);
       }
@@ -556,7 +644,7 @@ class _Snippets {
       while (lastWord + 1 < words.length && words[lastWord + 1].end <= idealEnd) {
         lastWord++;
       }
-      final end = lastWord == words.length - 1 && value.length <= idealEnd ? value.length : words[lastWord].end;
+      final end = lastWord == words.length - 1 ? value.length : words[lastWord].end;
       final marks = <TextRange>[];
       while (nextMark < matches.length && matches[nextMark] <= lastWord) {
         final word = words[matches[nextMark++]];

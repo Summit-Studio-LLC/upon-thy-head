@@ -55,6 +55,133 @@ void main() {
     }
   });
 
+  test('a snippet keeps trailing punctuation when no words were clipped', () async {
+    final text = 'Healings ${List.filled(11, 'comfort').join(' ')}.';
+    expect(text.length, 97);
+    final blessing = make('punctuation', text);
+    await store.create(blessing);
+
+    final snippet = (await search.search('heal')).single.snippets.single;
+    expect(snippet.text, text);
+    expect(snippet.clippedEnd, isFalse);
+    expect(snippet.offset, 0);
+  });
+
+  test('shared blessing wording leaves exact, prefix, typo and list results relevant', () async {
+    const shared =
+        'I place my hands upon your head. Hear and seal these words. '
+        'The gift of the Holy Ghost. The work of the Lord. Padre Celestial. Child of God.';
+    for (final (id, topic, giver, recipient) in [
+      ('peace', 'May you have peace and bendición.', 'Consuelo', ''),
+      ('paz', 'Te bendigo con paz.', 'Fe', 'Esperanza'),
+      ('heal', 'May healing come.', 'Salvador', 'Paz'),
+      ('salud', 'Te bendigo con salud.', 'Cristóbal', ''),
+      ('sanidad', 'Encontrarás sanidad.', '', ''),
+      ('heart', 'Your heart will be strong.', '', ''),
+      ('health', 'Your health will improve.', '', ''),
+      ('priesthood', 'You will honor the priesthood.', '', ''),
+    ]) {
+      await store.create(
+        make(id, '$shared $topic')
+          ..from = giver
+          ..recipient = recipient,
+      );
+    }
+
+    Future<List<String>> ids(String query) async => (await search.search(query)).map((r) => r.blessing.id).toList();
+    for (final (query, expected) in [
+      ('peace', ['peace', 'paz']),
+      ('heal', ['heal', 'health', 'salud', 'sanidad']),
+      ('cristob', ['salud']),
+      ('heart', ['heart']),
+      ('fear', <String>[]),
+      ('health', ['health', 'heal', 'salud', 'sanidad']),
+      ('salud', ['salud', 'heal', 'health', 'sanidad']),
+      ('bendicion', ['peace']),
+      ('prieshtood', ['priesthood']),
+    ]) {
+      final found = await ids(query);
+      expect(found, unorderedEquals(expected), reason: query);
+      if (expected.isNotEmpty) expect(found.first, expected.first, reason: query);
+    }
+    for (final query in ['hope', 'comfort', 'savior', 'faith', 'cristo']) {
+      expect(await ids(query), isEmpty, reason: query);
+    }
+  });
+
+  for (final (query, unrelated) in [
+    ('hear', 'corazón'),
+    ('fall', 'muerte'),
+    ('part', 'nacimiento'),
+    ('casa', 'boda'),
+    ('live', 'empleo'),
+    ('line', 'tribe'),
+    ('done', 'talento'),
+    ('gran', 'abuela'),
+    ('child', 'nacimiento'),
+    ('sleep', 'Restoration'),
+    ('lineage', 'tribulation'),
+    ('family', 'familiar'),
+    ('baby', 'Bebe del agua viva'),
+    ('love', 'amargura'),
+    ('wisdom', 'sabía'),
+    ('nacimiento', 'birthright'),
+    ('nacer', 'borne'),
+    ('holy ghost', 'spiritual'),
+  ]) {
+    test('search for $query excludes unrelated wording $unrelated', () async {
+      await store.create(make('unrelated', unrelated));
+      expect(await search.search(query), isEmpty);
+    });
+  }
+
+  test('Cristo remains searchable as a whole name and as a prefix in blessing text', () async {
+    await store.create(make('name', '')..from = 'Cristo');
+    await store.create(make('other-name', '')..from = 'Cristóbal');
+    await store.create(make('text', 'Cristología')..recipient = 'Cristóbal');
+    final results = await search.search('cristo');
+    expect(results.map((r) => r.blessing.id), unorderedEquals(['name', 'text']));
+    expect(results.singleWhere((r) => r.blessing.id == 'text').snippets.single.field, SearchField.words);
+  });
+
+  test('list snippets never mark an equivalent in the name columns', () async {
+    await store.addPerson(Person(id: 'ring', name: 'Paz', created: DateTime.utc(2026)));
+    await store.create(make('decoy', '')..personId = 'ring');
+    await store.create(
+      make('translated', '')
+        ..personId = 'ring'
+        ..from = 'Paz'
+        ..recipient = 'Paz'
+        ..tags = ['Paz'],
+    );
+    final result = (await search.search('peace')).single;
+    expect(result.blessing.id, 'translated');
+    expect(result.snippets.single.field, SearchField.tags);
+  });
+
+  test('the baby aliases require the written accent in stored words', () async {
+    for (final (id, words) in [
+      ('singular', 'El bebé'),
+      ('plural', 'Los bebe\u0301s'),
+      ('verb', 'Bebe del agua viva'),
+      ('verbs', 'Bebes del agua viva'),
+      ('both', 'El bebé bebe'),
+    ]) {
+      await store.create(make(id, words));
+    }
+    await store.create(make('verb-title', '', title: 'Bebe'));
+    final source = KeywordSearchSource(store);
+    expect((await source.find('baby', limit: 1)).single.blessingId, isIn(['singular', 'plural', 'both']));
+    final results = await search.search('baby');
+    expect(results.map((result) => result.blessing.id), unorderedEquals(['singular', 'plural', 'both']));
+    for (final result in results) {
+      final snippet = result.snippets.single;
+      expect(snippet.marks, hasLength(1));
+      final mark = snippet.marks.single;
+      expect(snippet.text.substring(mark.start, mark.end), startsWith('beb'));
+    }
+  });
+
   test('spoken-only matches point into the original words', () async {
     final b = make('polished', 'First paragraph.\n\nParchment and peace.')
       ..changes = [Change(start: 18, was: 'Parchment', now: 'Patience', kind: ChangeKind.reworded)];
@@ -98,7 +225,7 @@ void main() {
     expect(snippet.text.substring(mark.start, mark.end), 'Salud');
   });
 
-  test('Latin query folding and marks agree with the SQLite vocabulary', () async {
+  test('Latin and Greek query folding and marks agree with the SQLite vocabulary', () async {
     const forms = [
       'ÀÉĨÕÜ',
       'ÇAÑÓN',
@@ -111,6 +238,7 @@ void main() {
       'ạ́',
       'Việt',
       'Bǎrbulescu',
+      'ϐϑϕϖϰϱϵ',
     ];
     await store.create(make('folds', forms.join(' ')));
     final db = sqlite3.open(path);
@@ -128,6 +256,7 @@ void main() {
       'a',
       'viet',
       'barbulescu',
+      'βθφπκρε',
     });
     for (final form in forms) {
       final original = (await search.search(form)).single.snippets.single;
@@ -169,6 +298,8 @@ void main() {
   test('a fuzzy mark covers the full stored word and must satisfy every term', () async {
     await store.create(make('both', 'Priesthood Sánchez'));
     await store.create(make('one', 'Priesthood'));
+    await store.create(make('two', 'Renewal'));
+    await store.create(make('three', 'Courage'));
     final result = (await search.search('preisthood san')).single;
     expect(result.blessing.id, 'both');
     final snippet = result.snippets.single;

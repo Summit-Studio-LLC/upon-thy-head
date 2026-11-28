@@ -114,6 +114,9 @@ class SqliteBlessingStore implements BlessingStore {
 
   final Database _db;
 
+  (int, int)? _searchVocabularyVersion;
+  ({int blessingCount, List<({String term, int documents})> terms})? _searchVocabulary;
+
   /// Where recordings are kept (see data/audio.dart); null where there are none (unit tests).
   final String? audioDir;
 
@@ -550,10 +553,31 @@ class SqliteBlessingStore implements BlessingStore {
           (id: r['id'] as String, score: r['score'] as double),
       ]);
 
-  /// The distinct terms as the index's tokenizer folded them.
-  List<String> searchVocabulary() => _quietly(() => [
-        for (final r in _db.select('SELECT term FROM blessing_search_vocab')) r['term'] as String,
-      ]);
+  /// The index's folded terms and their document counts, for the typo tier.
+  ({int blessingCount, List<({String term, int documents})> terms}) searchVocabulary() => _quietly(() {
+    // total_changes sees writes on this connection, and data_version sees other connections.
+    final version = (
+      _db.select('SELECT total_changes()').single.values.single as int,
+      _db.select('PRAGMA data_version').single.values.single as int,
+    );
+    if (_searchVocabularyVersion == version) return _searchVocabulary!;
+
+    // Read the counts in the same snapshot, even if the vocabulary is empty.
+    final rows = _db.select('''
+      SELECT term, doc, blessing_count
+      FROM (SELECT count(*) AS blessing_count FROM blessings)
+      LEFT JOIN blessing_search_vocab ON TRUE
+    ''');
+    final vocabulary = (
+      blessingCount: rows.first['blessing_count'] as int,
+      terms: List<({String term, int documents})>.unmodifiable([
+        for (final row in rows)
+          if (row['term'] case final String term) (term: term, documents: row['doc'] as int),
+      ]),
+    );
+    _searchVocabularyVersion = version;
+    return _searchVocabulary = vocabulary;
+  });
 
   @override
   Future<List<Blessing>> list({Ownership? ownership}) async {
