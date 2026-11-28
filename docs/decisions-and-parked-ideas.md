@@ -6,6 +6,11 @@ Kept so nothing said in conversation is lost. Newest decisions first. Dates are 
 
 ### 2026-11-28
 
+- **TestFlight: version 1.2.0, build 18, with search (Noah: "push the test flight").** Uploaded from `c4eaa0a` with `tool/testflight.sh --upload`. Apple's check and the upload both passed (delivery `70537d3e-2960-4adb-85e2-8c694d511392`, 29 MB). Before it, the full check on `2923cc0`: analyze clean, 1,152 passed and 1 skipped.
+  - **The coordinator's choice:** version 1.2.0 rather than 1.1.1. 1.1 is live in the App Store, so Apple takes no new builds for 1.1.0, and search is a new feature. Android's 1.1.0 build 17 in Google's review is untouched. Nothing was pushed to git and nothing was submitted for App Store review.
+  - **Apple's warning:** from April 2027, uploads must be built with the iOS 27 SDK (Xcode 27). This build used the iOS 26.2 SDK.
+  - **Not proven:** search and its fades on a real iPhone, in a release build. That is what this build is for.
+
 - **Search fades in and out, and its small changes fade too (Noah: "It needs to have an animation as well, so that when we click it, the thing fades in. Also, all of the micro-interactions for that search should feel crisp and clean, but not overly jarring.").** Built by a Claude implementation agent from the coordinator's brief (`322f039`, `2469ca6`, `07bcae1`, `905c575`). Nothing was pushed, built for release or submitted.
   - **Why Noah saw no fade before:** the card had a 220 ms fade, but the dimmed sky behind it appeared at once and the head vanished at once, so the cut hid the fade. The app's own ease-out curve (`easeOut` in `theme.dart`, Cubic .22, 1, .36, 1) also does about two-thirds of its change in the first fifth of the time. Filmed on the iPhone simulator, a 240 ms fade on that curve was over in about 50 ms and read as a cut.
   - **What a person sees now:**
