@@ -246,6 +246,24 @@ void main() {
       }
     });
 
+    test('a sign separated from its number by a space stays', () {
+      const s = 'The cold will be - 5 degrees this winter ahead.';
+      const m = 'The cold will be 5 degrees this winter ahead.';
+      expect(applied(s, check(s, m)), s);
+    });
+
+    test('a percent symbol after a number stays', () {
+      const s = 'Your savings will grow 5% each year ahead.';
+      const m = 'Your savings will grow 5 each year ahead.';
+      expect(applied(s, check(s, m)), s);
+    });
+
+    test('a dollar symbol before a number stays', () {
+      const s = r'Your savings will grow $5 each year ahead.';
+      const m = 'Your savings will grow 5 each year ahead.';
+      expect(applied(s, check(s, m)), s);
+    });
+
     test('a phrase for a phrase', () {
       const s = 'and I say these things in the name of Jesus Christ amen';
       final r = applied(s, check(s, 'And I say these words in the holy name of Jesus Christ. Amen.'));

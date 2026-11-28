@@ -115,8 +115,9 @@ class ModelCheck {
       final was = spokenGap(i);
       final now = suggestedGap(i);
       if (now == null) continue;
-      // nor is a sign or a point right before a number: "-5" is not "5", nor "-.5" or ".5" "5"
-      final sign = RegExp(r'[-−+±.,]$');
+      // A sign belongs to the number even with a space after it. A point touching the number
+      // belongs to it too: "- 5", "-.5" and ".5" are not "5".
+      final sign = RegExp(r'(?:[-−+±]\s*|[.,])$');
       if (i + 1 < a.length && isNumber(a[i + 1].text) && (sign.hasMatch(was) || sign.hasMatch(now))) continue;
       final g = _gapOk(was, now, edge: i < 0 || i + 1 >= a.length);
       if (g != null && g != was) gap[i + 1] = g;
@@ -200,7 +201,8 @@ class ModelCheck {
   /// A line break becomes a blank line (the app's paragraph); a paragraph already in the spoken
   /// words stays.
   static String? _gapOk(String was, String now, {required bool edge}) {
-    if (!_gapChars.hasMatch(now)) return null;
+    // A symbol can carry meaning even though it is between words, as with "%" after a number.
+    if (!_gapChars.hasMatch(was) || !_gapChars.hasMatch(now)) return null;
     if (was.contains('\n') && !now.contains('\n')) return null; // a paragraph is never joined
     var g = now.replaceAll(RegExp(r'[ \t]+'), ' ');
     if (g.contains('\n')) {
