@@ -134,6 +134,48 @@ class ModelStoreTest {
         assertFalse(part.exists())
     }
 
+    @Test
+    fun finishingWorkerCannotClearItsReplacement() {
+        val oldFinish = WorkerGate()
+        val newResponse = WorkerGate()
+        val requests = AtomicInteger()
+        val platform = TestPlatform(folder.root) {
+            when (requests.incrementAndGet()) {
+                1 -> Response(404)
+                2 -> Response(200, model.inputStream(), spec.bytes) { newResponse.pause() }
+                else -> error("Unexpected request")
+            }
+        }
+        val store = ModelStore(platform, {}) { point ->
+            if (point == ModelStore.Checkpoint.FINISH_OWNED && requests.get() == 1) {
+                oldFinish.pause()
+            }
+        }
+        store.download(spec)
+        val old = platform.nextRequestWorker()
+        var replacement: Thread? = null
+        try {
+            oldFinish.awaitArrival()
+            store.cancel(spec)
+            store.download(spec)
+            replacement = platform.nextRequestWorker()
+            newResponse.awaitArrival()
+
+            oldFinish.release()
+            old.finish()
+            newResponse.release()
+            replacement.finish()
+
+            assertTrue("The replacement did not install its model", store.ready(spec) != null)
+            assertArrayEquals(model, store.file(spec).readBytes())
+        } finally {
+            oldFinish.release()
+            newResponse.release()
+            old.finish()
+            replacement?.finish()
+        }
+    }
+
     private class WorkerGate {
         private val arrived = CountDownLatch(1)
         private val proceed = Semaphore(0)
@@ -177,11 +219,15 @@ class ModelStoreTest {
         private val status: Int,
         private val body: InputStream = ByteArray(0).inputStream(),
         private val length: Long = -1,
+        private val beforeResponse: () -> Unit = {},
     ) : HttpURLConnection(URL("http://127.0.0.1/speech")) {
         override fun connect() = Unit
         override fun disconnect() = Unit
         override fun usingProxy() = false
-        override fun getResponseCode() = status
+        override fun getResponseCode(): Int {
+            beforeResponse()
+            return status
+        }
         override fun getInputStream() = body
         override fun getContentLengthLong() = length
     }

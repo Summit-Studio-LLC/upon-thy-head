@@ -193,9 +193,12 @@ class ModelStore internal constructor(
         } catch (e: InterruptedException) {
             // cancelled
         } finally {
-            if (thread === Thread.currentThread()) {
+            if (ownsDownload()) {
                 checkpoint?.invoke(Checkpoint.FINISH_OWNED)
-                thread = null
+                synchronized(this) {
+                    // Cancel and Download can replace this worker while it is finishing.
+                    if (ownsDownload()) thread = null
+                }
             }
             send(spec, true)
         }
