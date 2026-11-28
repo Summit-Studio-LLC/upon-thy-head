@@ -29,7 +29,14 @@ import java.security.MessageDigest
  * The app killed: the next launch carries on, because the person's Download is remembered until the
  * model is there or they remove it.
  */
-class ModelStore(private val context: Context, private val changed: (Map<String, Any?>) -> Unit) {
+class ModelStore internal constructor(
+    private val platform: Platform,
+    private val changed: (Map<String, Any?>) -> Unit,
+    private val checkpoint: ((Checkpoint) -> Unit)? = null,
+) {
+    constructor(context: Context, changed: (Map<String, Any?>) -> Unit) :
+        this(AndroidPlatform(context), changed)
+
     companion object {
         private const val TAG = "model"
 
@@ -39,10 +46,22 @@ class ModelStore(private val context: Context, private val changed: (Map<String,
 
     data class Spec(val name: String, val url: String, val bytes: Long, val sha256: String)
 
-    private val dir = File(context.noBackupFilesDir, "models").also { it.mkdirs() }
-    private val prefs = context.getSharedPreferences("model", Context.MODE_PRIVATE)
-    private val main = Handler(Looper.getMainLooper())
-    private val connectivity = context.getSystemService(ConnectivityManager::class.java)
+    internal interface Platform {
+        val dir: File
+        fun wanted(): Spec?
+        fun remember(spec: Spec)
+        fun forget()
+        fun freeBytes(): Long
+        fun network(): Pair<Boolean, Boolean>
+        fun post(action: () -> Unit)
+        fun openConnection(url: String): HttpURLConnection
+        fun waitForNetwork(ms: Long)
+    }
+
+    // The JVM tests pause a worker here while Cancel and Download run on another thread.
+    internal enum class Checkpoint { RESPONSE_OWNED, FINISH_OWNED }
+
+    private val dir = platform.dir
 
     @Volatile private var thread: Thread? = null
     @Volatile private var stopping = false
@@ -57,24 +76,11 @@ class ModelStore(private val context: Context, private val changed: (Map<String,
     fun ready(spec: Spec): File? = file(spec).takeIf { it.isFile && it.length() == spec.bytes }
 
     /** The Download the person tapped, remembered until the model is here or removed. */
-    fun wanted(): Spec? {
-        val url = prefs.getString("url", null) ?: return null
-        return Spec(prefs.getString("name", "")!!, url, prefs.getLong("bytes", 0), prefs.getString("sha256", "")!!)
-    }
+    fun wanted(): Spec? = platform.wanted()
 
-    private fun freeBytes(): Long {
-        // tests, in a debuggable build only: pretend the phone has this much room
-        val debuggable = context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
-        val fake = File(context.filesDir, "debug_free_bytes")
-        if (debuggable && fake.exists()) fake.readText().trim().toLongOrNull()?.let { return it }
-        return StatFs(dir.path).availableBytes
-    }
+    private fun freeBytes(): Long = platform.freeBytes()
 
-    private fun network(): Pair<Boolean, Boolean> {
-        val caps = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
-        val online = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
-        return online to connectivity.isActiveNetworkMetered
-    }
+    private fun network(): Pair<Boolean, Boolean> = platform.network()
 
     /** Everything the screens need. */
     fun describe(spec: Spec): Map<String, Any?> {
@@ -105,15 +111,14 @@ class ModelStore(private val context: Context, private val changed: (Map<String,
         if (!force && now - lastSent < 250) return
         lastSent = now
         val d = describe(spec)
-        main.post { changed(d) }
+        platform.post { changed(d) }
     }
 
     /** The person tapped Download (or the app opened again after they had). */
     @Synchronized
     fun download(spec: Spec) {
         if (ready(spec) != null) return send(spec, true)
-        prefs.edit().putString("url", spec.url).putString("name", spec.name).putLong("bytes", spec.bytes)
-            .putString("sha256", spec.sha256).apply()
+        platform.remember(spec)
         if (thread != null) return send(spec, true)
         problem = null
         stopping = false
@@ -131,7 +136,7 @@ class ModelStore(private val context: Context, private val changed: (Map<String,
     fun cancel(spec: Spec) {
         stopping = true
         thread?.interrupt()
-        prefs.edit().clear().apply()
+        platform.forget()
         thread?.join(3000)
         thread = null
         part(spec).delete()
@@ -177,7 +182,7 @@ class ModelStore(private val context: Context, private val changed: (Map<String,
                     Log.i(TAG, "interrupted at ${part(spec).length()} bytes: $e; waiting for a connection")
                     state = "waiting"
                     send(spec, true)
-                    waitForNetwork(wait)
+                    platform.waitForNetwork(wait)
                     wait = (wait * 2).coerceAtMost(30_000)
                     state = "downloading"
                 }
@@ -185,22 +190,11 @@ class ModelStore(private val context: Context, private val changed: (Map<String,
         } catch (e: InterruptedException) {
             // cancelled
         } finally {
-            if (thread === Thread.currentThread()) thread = null
+            if (thread === Thread.currentThread()) {
+                checkpoint?.invoke(Checkpoint.FINISH_OWNED)
+                thread = null
+            }
             send(spec, true)
-        }
-    }
-
-    /** Sleeps until a network with the internet is there (at most [ms], then tries anyway). */
-    private fun waitForNetwork(ms: Long) {
-        val lock = Object()
-        val cb = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = synchronized(lock) { lock.notifyAll() }
-        }
-        runCatching { connectivity.registerDefaultNetworkCallback(cb) }
-        try {
-            synchronized(lock) { lock.wait(ms) }
-        } finally {
-            runCatching { connectivity.unregisterNetworkCallback(cb) }
         }
     }
 
@@ -217,7 +211,7 @@ class ModelStore(private val context: Context, private val changed: (Map<String,
             val needed = spec.bytes - have + MARGIN
             val free = freeBytes()
             if (free < needed) throw RoomException("$free free, $needed needed")
-            val c = URL(spec.url).openConnection() as HttpURLConnection
+            val c = platform.openConnection(spec.url)
             c.connectTimeout = 15_000
             c.readTimeout = 20_000
             c.instanceFollowRedirects = true
@@ -231,6 +225,7 @@ class ModelStore(private val context: Context, private val changed: (Map<String,
                 // A download cancelled while it waited for this answer, and since started again,
                 // has a newer thread: this one must not touch the piece that one is writing.
                 if (thread !== Thread.currentThread()) throw InterruptedException()
+                checkpoint?.invoke(Checkpoint.RESPONSE_OWNED)
                 if (code == 416) {
                     // The range is past the end of what the server will send. The piece on
                     // disk is still short of the model, so it is not finished: throw it away
@@ -282,11 +277,11 @@ class ModelStore(private val context: Context, private val changed: (Map<String,
             if (thread !== Thread.currentThread()) throw InterruptedException()
             if (part.length() != spec.bytes || !sha.equals(spec.sha256, ignoreCase = true)) {
                 part.delete()
-                prefs.edit().clear().apply()
+                platform.forget()
                 throw ChecksumException("${part.length()} bytes, SHA-256 $sha; expected ${spec.bytes}, ${spec.sha256}")
             }
             if (!part.renameTo(file(spec))) throw IOException("could not put the model in place")
-            prefs.edit().clear().apply()
+            platform.forget()
             state = "ready"
         }
         Log.i(TAG, "the model is here and checked (${spec.name}, ${spec.bytes} bytes)")
@@ -304,5 +299,60 @@ class ModelStore(private val context: Context, private val changed: (Map<String,
             }
         }
         return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private class AndroidPlatform(private val context: Context) : Platform {
+        override val dir = File(context.noBackupFilesDir, "models").also { it.mkdirs() }
+        private val prefs = context.getSharedPreferences("model", Context.MODE_PRIVATE)
+        private val main = Handler(Looper.getMainLooper())
+        private val connectivity = context.getSystemService(ConnectivityManager::class.java)
+
+        override fun wanted(): Spec? {
+            val url = prefs.getString("url", null) ?: return null
+            return Spec(prefs.getString("name", "")!!, url, prefs.getLong("bytes", 0), prefs.getString("sha256", "")!!)
+        }
+
+        override fun freeBytes(): Long {
+            // tests, in a debuggable build only: pretend the phone has this much room
+            val debuggable = context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+            val fake = File(context.filesDir, "debug_free_bytes")
+            if (debuggable && fake.exists()) fake.readText().trim().toLongOrNull()?.let { return it }
+            return StatFs(dir.path).availableBytes
+        }
+
+        override fun network(): Pair<Boolean, Boolean> {
+            val caps = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
+            val online = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+            return online to connectivity.isActiveNetworkMetered
+        }
+
+        override fun remember(spec: Spec) {
+            prefs.edit().putString("url", spec.url).putString("name", spec.name).putLong("bytes", spec.bytes)
+                .putString("sha256", spec.sha256).apply()
+        }
+
+        override fun forget() {
+            prefs.edit().clear().apply()
+        }
+
+        override fun post(action: () -> Unit) {
+            main.post { action() }
+        }
+
+        override fun openConnection(url: String) = URL(url).openConnection() as HttpURLConnection
+
+        /** Sleeps until a network with the internet is there (at most [ms], then tries anyway). */
+        override fun waitForNetwork(ms: Long) {
+            val lock = Object()
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) = synchronized(lock) { lock.notifyAll() }
+            }
+            runCatching { connectivity.registerDefaultNetworkCallback(cb) }
+            try {
+                synchronized(lock) { lock.wait(ms) }
+            } finally {
+                runCatching { connectivity.unregisterNetworkCallback(cb) }
+            }
+        }
     }
 }

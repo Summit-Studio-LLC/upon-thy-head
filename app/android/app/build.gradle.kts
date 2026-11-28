@@ -53,6 +53,8 @@ android {
         }
     }
 
+    testOptions { unitTests.isReturnDefaultValues = true }
+
     buildTypes {
         release {
             // Our upload key; Google Play signs again with its own key before a phone gets the app.
@@ -68,6 +70,8 @@ kotlin {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+
     // Play Integrity, standard request: proof that a link request comes from this app (ProofChannel.kt)
     implementation("com.google.android.play:integrity:1.4.0")
 }
