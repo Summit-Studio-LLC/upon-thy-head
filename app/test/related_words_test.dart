@@ -10,7 +10,7 @@ void main() {
   // One known Spanish form per group. The first form is the English test anchor.
   const spanish = {
     'salud',
-    'enfermedad',
+    'enfermo',
     'fiebre',
     'influenza',
     'cirugía',
@@ -26,7 +26,7 @@ void main() {
     'ansiedad',
     'tristeza',
     'depresión',
-    'esperanza',
+    'esperanza*',
     'duelo',
     'muerte',
     'misión',
@@ -44,7 +44,7 @@ void main() {
     'cónyuge',
     'trabajo',
     'escuela',
-    'estudio',
+    'estudio*',
     'protección',
     'fe',
     'oración',
@@ -56,7 +56,7 @@ void main() {
     'convenio',
     'bautismo',
     'confirmación',
-    'jesucristo',
+    'salvador',
     'padre celestial',
     'espíritu santo',
     'linaje',
@@ -78,7 +78,7 @@ void main() {
     'liderazgo',
     'amistad',
     'idioma',
-    'descanso',
+    'dormir',
   };
   String unaccented(String word) =>
       word.replaceAllMapped(RegExp('[áéíóúüñ]'), (match) => 'aeiouun'['áéíóúüñ'.indexOf(match[0]!)]);

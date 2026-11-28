@@ -325,17 +325,47 @@ List<_QueryTerm> _queryTerms(List<String> words) => [for (final word in words.to
 String _quote(String word) => '"${word.replaceAll('"', '""')}"';
 
 class _RelatedTerm {
-  _RelatedTerm(this.words, {required this.prefix, this.writtenWord});
+  _RelatedTerm(this.words, {required this.prefix, this.writtenWord, this.setPhrases = const []});
 
   factory _RelatedTerm.fromList(String entry) {
     // SQLite folds bebé and bebés to forms of the verb beber.
     final writtenWord = entry == 'bebé' || entry == 'bebés' ? entry : null;
-    return _RelatedTerm(_queryWords(entry), prefix: entry.endsWith('*'), writtenWord: writtenWord);
+    final words = _queryWords(entry);
+    return _RelatedTerm(
+      words,
+      prefix: entry.endsWith('*'),
+      writtenWord: writtenWord,
+      setPhrases: words.length == 1 ? _setPhrases[words.single] ?? const [] : const [],
+    );
   }
 
   final List<String> words;
   final bool prefix;
   final String? writtenWord;
+
+  /// Set phrases nearly every blessing says ("Heavenly Father", "child of God"): a list word found
+  /// only inside one of them is not a match, or a list search would find every blessing. (The word
+  /// the person typed is never held to this.)
+  final List<List<String>> setPhrases;
+
+  /// Whether the stored words need reading to judge a match ([matchesAt]), not the index alone.
+  bool get judged => writtenWord != null || setPhrases.isNotEmpty;
+
+  bool _inSetPhrase(List<String> tokens, int start) {
+    for (final phrase in setPhrases) {
+      for (var k = 0; k < phrase.length; k++) {
+        if (phrase[k] != tokens[start]) continue;
+        final from = start - k;
+        if (from < 0 || from + phrase.length > tokens.length) continue;
+        var all = true;
+        for (var i = 0; i < phrase.length && all; i++) {
+          all = tokens[from + i] == phrase[i];
+        }
+        if (all) return true;
+      }
+    }
+    return false;
+  }
 
   String get match {
     final quoted = _quote(words.join(' '));
@@ -350,9 +380,28 @@ class _RelatedTerm {
     for (var i = 0; i < words.length; i++) {
       if (tokens[start + i] != words[i]) return false;
     }
+    if (setPhrases.isNotEmpty && _inSetPhrase(tokens, start)) return false;
     return writtenWord == null || written?.toLowerCase().replaceAll('e\u0301', 'é') == writtenWord;
   }
 }
+
+/// The set phrases each father and child word is not counted inside (see [_RelatedTerm.setPhrases]).
+final _setPhrases = () {
+  const fathers = ['father', 'fathers', 'padre', 'padres'];
+  const children = ['child', 'children', 'hijo', 'hijos', 'hija', 'hijas', 'daughter', 'daughters'];
+  const phrases = [
+    'heavenly father', 'eternal father', 'father in heaven', 'padre celestial', 'padre eterno', 'padre en los cielos',
+    'child of god', 'children of god', 'daughter of god', 'daughters of god',
+    'hijo de dios', 'hijos de dios', 'hija de dios', 'hijas de dios',
+  ];
+  return {
+    for (final word in [...fathers, ...children])
+      word: [
+        for (final phrase in phrases)
+          if (_queryWords(phrase).contains(word)) _queryWords(phrase),
+      ],
+  };
+}();
 
 final _relatedGroups = [
   for (final group in relatedWords) group.map(_RelatedTerm.fromList).toList(),
@@ -376,7 +425,7 @@ class _RelatedQuery {
   _RelatedQuery(this.clauses)
     : accentedClauses = [
         for (final clause in clauses)
-          if (clause.any((term) => term.writtenWord != null)) clause,
+          if (clause.any((term) => term.judged)) clause,
       ];
 
   final List<List<_RelatedTerm>> clauses;
@@ -472,15 +521,33 @@ class _QueryTerm {
     if (limit == 0 || vocabulary.any((entry) => entry.term.startsWith(word))) return;
     for (final entry in vocabulary) {
       final candidate = entry.term;
-      if (entry.documents * 2 > blessingCount || (candidate.runes.length - codes.length).abs() > limit) continue;
+      if ((candidate.runes.length - codes.length).abs() > limit) continue;
       // Some index tokens (for example those with newer emoji) have no corresponding word to mark.
       if (_words.matchAsPrefix(candidate)?.end != candidate.length) continue;
       final other = candidate.runes.toList();
+      // A word in more than half the blessings is not offered for a short word one letter off it
+      // ("peace" is not "place", "heart" not "hear"); two letters swapped, or a word of 7 letters
+      // or more, is still mended ("prieshtood", "blesing"), even in a store of one blessing.
+      if (entry.documents * 2 > blessingCount && codes.length < 7 && !_swapped(codes, other)) continue;
       if (_oneEdit(codes, other) || (limit == 2 && _withinTwoEdits(codes, other))) {
         alternatives.add(candidate);
       }
     }
   }
+}
+
+/// The same letters with two neighbours swapped, and nothing else changed.
+bool _swapped(List<int> a, List<int> b) {
+  if (a.length != b.length) return false;
+  var at = 0;
+  while (at < a.length && a[at] == b[at]) {
+    at++;
+  }
+  if (at + 1 >= a.length || a[at] != b[at + 1] || a[at + 1] != b[at]) return false;
+  for (var i = at + 2; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }
 
 /// Insertion, deletion, substitution or adjacent transposition, with no matrix for one edit.

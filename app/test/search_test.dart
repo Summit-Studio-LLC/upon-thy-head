@@ -109,6 +109,92 @@ void main() {
     }
   });
 
+  test('the set phrases of nearly every blessing never make a list search find them all', () async {
+    // how blessings open and close, in both languages (from the re-check of the word list)
+    const english =
+        'By the authority of the Holy Melchizedek Priesthood I place my hands upon your head and give you a blessing. '
+        'Heavenly Father loves you; you are a child of God, born of goodly parents. '
+        'Hear and seal these words. In the name of Jesus Christ, amen.';
+    const spanish =
+        'Por la autoridad del Santo Sacerdocio de Melquisedec pongo mis manos sobre tu cabeza. '
+        'El Padre Celestial te ama; eres hija de Dios. Sello estas palabras. En el nombre de Jesucristo, amén.';
+    for (final (id, topic) in [
+      ('dad', 'Your dad will bless you.'),
+      ('kids', 'Your children will be a joy.'),
+      ('temple', 'You will be sealed in the temple.'),
+      ('savior', 'Remember the Savior.'),
+      ('baby', 'The birth of your baby.'),
+      ('plain1', 'Work hard.'),
+      ('plain2', 'Read often.'),
+    ]) {
+      await store.create(make(id, '$english $topic'));
+    }
+    for (final (id, topic) in [
+      ('papa', 'Tu papá te bendecirá.'),
+      ('hijo', 'Tu hijo vendrá.'),
+      ('plain3', 'Lee a menudo.'),
+    ]) {
+      await store.create(make(id, '$spanish $topic'));
+    }
+    Future<List<String>> ids(String query) async => (await search.search(query)).map((r) => r.blessing.id).toList();
+    for (final (query, expected) in [
+      ('dad', ['dad', 'papa']),
+      ('papá', ['papa', 'dad']),
+      ('children', ['kids', 'hijo']),
+      ('hijos', ['hijo', 'kids']),
+      ('sealing', ['temple']),
+      ('salvador', ['savior']),
+      ('redeemer', ['savior']),
+      ('daughter', <String>[]),
+      ('parto', ['baby']),
+    ]) {
+      expect(await ids(query), unorderedEquals(expected), reason: query);
+    }
+    // the word typed is never filtered: "father" finds Heavenly Father where it was written (the
+    // seven in English), and Spanish only where a father is not the Padre Celestial
+    expect(await ids('father'), unorderedEquals(['dad', 'kids', 'temple', 'savior', 'baby', 'plain1', 'plain2', 'papa']));
+    // typos of the words every blessing holds are still mended
+    for (final typo in ['prieshtood', 'preisthood', 'priestood', 'blesing', 'melchisedek', 'authorty']) {
+      expect(await ids(typo), isNotEmpty, reason: typo);
+    }
+    // and a short real word is still not taken for a common one ("peace" is not "place")
+    expect(await ids('peace'), isEmpty);
+  });
+
+  test('a typo is mended in a store of one blessing', () async {
+    await store.create(make('one', 'By the authority of the Holy Melchizedek Priesthood. Keep your covenants.'));
+    Future<List<String>> ids(String query) async => (await search.search(query)).map((r) => r.blessing.id).toList();
+    expect(await ids('prieshtood'), ['one']);
+    expect(await ids('covenents'), ['one']);
+    expect(await ids('place'), isEmpty);
+  });
+
+  test('the list finds the common forms in the other language', () async {
+    for (final (id, words) in [
+      ('heals', 'The body heals.'),
+      ('sanado', 'Has sido sanado.'),
+      ('sanacion', 'Habrá sanación.'),
+      ('enfermedades', 'Libre de enfermedades.'),
+      ('esperanzas', 'Tus esperanzas.'),
+      ('temores', 'Tus temores se irán.'),
+      ('fears', 'Your fears will go.'),
+      ('missions', 'Two missions.'),
+      ('casaras', 'Te casarás en el templo.'),
+      ('estudios', 'En tus estudios.'),
+    ]) {
+      await store.create(make(id, words));
+    }
+    Future<Set<String>> ids(String query) async => (await search.search(query)).map((r) => r.blessing.id).toSet();
+    expect(await ids('health'), containsAll(['heals', 'sanado', 'sanacion']));
+    expect(await ids('sick'), contains('enfermedades'));
+    expect(await ids('hope'), contains('esperanzas'));
+    expect(await ids('fear'), containsAll(['temores', 'fears']));
+    expect(await ids('miedo'), containsAll(['temores', 'fears']));
+    expect(await ids('misiones'), contains('missions'));
+    expect(await ids('marriage'), contains('casaras'));
+    expect(await ids('study'), contains('estudios'));
+  });
+
   for (final (query, unrelated) in [
     ('hear', 'corazón'),
     ('fall', 'muerte'),

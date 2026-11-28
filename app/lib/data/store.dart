@@ -580,19 +580,20 @@ class SqliteBlessingStore implements BlessingStore {
   });
 
   @override
-  Future<List<Blessing>> list({Ownership? ownership}) async {
+  Future<List<Blessing>> list({Ownership? ownership}) async => _quietly(() {
     final rows = ownership == null
         ? _db.select('SELECT $_columns FROM blessings ORDER BY given_utc_minute, created_at_ms, id')
         : _db.select('SELECT $_columns FROM blessings WHERE ownership = ? ORDER BY given_utc_minute, created_at_ms, id', [_owner(ownership)]);
     final tags = _tags(), changes = _changes();
     return [for (final r in rows) _read(r, tags, changes)];
-  }
+  });
 
   @override
-  Future<Blessing?> get(String id) async {
+  // read, as written, quietly: SQLite's own error repeats the id it was asked for (rule 2)
+  Future<Blessing?> get(String id) async => _quietly(() {
     final rows = _db.select('SELECT $_columns FROM blessings WHERE id = ?', [id]);
     return rows.isEmpty ? null : _read(rows.first, _tags(id), _changes(id));
-  }
+  });
 
   @override
   Future<int> count() async => _db.select('SELECT count(*) AS n FROM blessings').first['n'] as int;
@@ -661,7 +662,7 @@ class SqliteBlessingStore implements BlessingStore {
   Future<void> deleteAudioFile(String name) => _deleteFile(name);
 
   @override
-  Future<List<Person>> people() async => [
+  Future<List<Person>> people() async => _quietly(() => [
         for (final r in _db.select('SELECT * FROM people ORDER BY created_at_ms, rowid'))
           Person(
             id: r['id'] as String,
@@ -670,7 +671,7 @@ class SqliteBlessingStore implements BlessingStore {
             handed: r['handed_at_ms'] == null ? null : DateTime.fromMillisecondsSinceEpoch(r['handed_at_ms'] as int, isUtc: true),
             created: DateTime.fromMillisecondsSinceEpoch(r['created_at_ms'] as int, isUtc: true),
           ),
-      ];
+      ]);
 
   @override
   Future<void> addPerson(Person p) async => _quietly(() => _db.execute(

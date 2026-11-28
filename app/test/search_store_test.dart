@@ -399,7 +399,8 @@ void main() {
     expect(afterExternal.terms, isNot(same(afterLocal)));
     expect(afterExternal.blessingCount, 2);
     expect(afterExternal.terms.singleWhere((entry) => entry.term == 'priesthood').documents, 2);
-    expect(await search.search('prieshtood'), isEmpty);
+    // two letters swapped are mended even in a word every blessing holds
+    expect((await search.search('prieshtood')).map((r) => r.blessing.id), unorderedEquals(['first', 'second']));
     expect(await search.search('lantren'), isEmpty);
   });
 
