@@ -64,7 +64,6 @@ class ModelStore internal constructor(
     private val dir = platform.dir
 
     @Volatile private var thread: Thread? = null
-    @Volatile private var stopping = false
     @Volatile private var state = "absent"
     @Volatile private var problem: String? = null
     @Volatile private var lastSent = 0L
@@ -121,7 +120,6 @@ class ModelStore internal constructor(
         platform.remember(spec)
         if (thread != null) return send(spec, true)
         problem = null
-        stopping = false
         state = "downloading"
         // published before it starts, so the thread's own check (fetch) never mistakes itself for a
         // replaced one
@@ -134,11 +132,12 @@ class ModelStore internal constructor(
     /** Stop and forget the Download, removing what had come. */
     @Synchronized
     fun cancel(spec: Spec) {
-        stopping = true
-        thread?.interrupt()
-        platform.forget()
-        thread?.join(3000)
+        // Give up ownership before removing the piece. The worker may be waiting for this
+        // lock or for the server, so waiting for it here would hold up Cancel.
+        val worker = thread
         thread = null
+        worker?.interrupt()
+        platform.forget()
         part(spec).delete()
         problem = null
         send(spec, true)
@@ -153,16 +152,20 @@ class ModelStore internal constructor(
         send(spec, true)
     }
 
-    /** This download has already thrown its piece away once after a 416 (see [fetch]). */
-    private var startedOver = false
+    private fun ownsDownload() = thread === Thread.currentThread()
+
+    private fun checkOwner() {
+        if (!ownsDownload()) throw InterruptedException()
+    }
 
     private fun run(spec: Spec) {
         var wait = 2000L
-        startedOver = false
+        var startedOver = false
         try {
-            while (!stopping) {
+            while (ownsDownload()) {
                 try {
-                    if (fetch(spec)) break
+                    if (fetch(spec, startedOver)) break
+                    startedOver = true // fetch only asks to start over after a 416
                     wait = 2000L
                 } catch (e: RoomException) {
                     problem = "room"
@@ -177,7 +180,7 @@ class ModelStore internal constructor(
                     Log.w(TAG, "server: ${e.message}")
                     break
                 } catch (e: IOException) {
-                    if (stopping) break
+                    if (!ownsDownload()) break
                     // lost the connection: wait for one, then carry on from where it stopped
                     Log.i(TAG, "interrupted at ${part(spec).length()} bytes: $e; waiting for a connection")
                     state = "waiting"
@@ -203,10 +206,20 @@ class ModelStore internal constructor(
     private class ServerException(m: String) : Exception(m)
 
     /** One attempt. True when the model is in place. */
-    private fun fetch(spec: Spec): Boolean {
+    private fun fetch(spec: Spec, startedOver: Boolean): Boolean {
         val part = part(spec)
-        var have = if (part.exists()) part.length() else 0L
-        if (have > spec.bytes) { part.delete(); have = 0 }
+        // Cancel and Download hold this same lock. Check again before each change to the piece,
+        // since the server can keep this worker waiting while a new one takes over.
+        var have = synchronized(this) {
+            checkOwner()
+            val length = part.length()
+            if (length > spec.bytes) {
+                part.delete()
+                0L
+            } else {
+                length
+            }
+        }
         if (have < spec.bytes) {
             val needed = spec.bytes - have + MARGIN
             val free = freeBytes()
@@ -224,7 +237,7 @@ class ModelStore internal constructor(
                 Log.i(TAG, "GET ${c.url.host} → $code from byte $have")
                 // A download cancelled while it waited for this answer, and since started again,
                 // has a newer thread: this one must not touch the piece that one is writing.
-                if (thread !== Thread.currentThread()) throw InterruptedException()
+                checkOwner()
                 checkpoint?.invoke(Checkpoint.RESPONSE_OWNED)
                 if (code == 416) {
                     // The range is past the end of what the server will send. The piece on
@@ -234,8 +247,10 @@ class ModelStore internal constructor(
                     // would never end. Only once: a second 416 means the server's file is
                     // shorter than the model, and starting over again would download it
                     // again and again, as fast as the network allows.
-                    if (have == 0L || startedOver || (!part.delete() && part.exists())) throw ServerException("HTTP 416")
-                    startedOver = true
+                    synchronized(this) {
+                        checkOwner()
+                        if (have == 0L || startedOver || (!part.delete() && part.exists())) throw ServerException("HTTP 416")
+                    }
                     return false
                 }
                 val append = when {
@@ -248,19 +263,30 @@ class ModelStore internal constructor(
                     code in 500..599 -> throw IOException("server $code")
                     else -> throw ServerException("HTTP $code")
                 }
-                FileOutputStream(part, append).use { out ->
+                val output = synchronized(this) {
+                    checkOwner()
+                    FileOutputStream(part, append)
+                }
+                output.use { out ->
                     c.inputStream.use { inp ->
                         val buf = ByteArray(64 * 1024)
                         while (true) {
-                            if (stopping || Thread.interrupted() || thread !== Thread.currentThread()) throw InterruptedException()
+                            if (Thread.interrupted()) throw InterruptedException()
+                            checkOwner()
                             val n = inp.read(buf)
                             if (n < 0) break
-                            out.write(buf, 0, n)
+                            synchronized(this) {
+                                checkOwner()
+                                out.write(buf, 0, n)
+                            }
                             have += n
                             if (have > spec.bytes) break
                             send(spec)
                         }
-                        out.fd.sync()
+                        synchronized(this) {
+                            checkOwner()
+                            out.fd.sync()
+                        }
                     }
                 }
             } finally {
@@ -274,7 +300,7 @@ class ModelStore internal constructor(
         // Under the lock download() and cancel() hold, so a cancel cannot come between the check and
         // the files: cancelled while checking, and started again, the piece is the new download's.
         synchronized(this) {
-            if (thread !== Thread.currentThread()) throw InterruptedException()
+            checkOwner()
             if (part.length() != spec.bytes || !sha.equals(spec.sha256, ignoreCase = true)) {
                 part.delete()
                 platform.forget()

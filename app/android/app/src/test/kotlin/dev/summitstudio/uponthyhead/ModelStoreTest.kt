@@ -12,8 +12,11 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class ModelStoreTest {
     @get:Rule val folder = TemporaryFolder()
@@ -24,6 +27,8 @@ class ModelStoreTest {
         MessageDigest.getInstance("SHA-256").digest(model).joinToString("") { "%02x".format(it) },
     )
 
+    private val part get() = File(folder.root, "speech.part")
+
     @Test
     fun wholeResponseIsCheckedAndInstalled() {
         val platform = TestPlatform(folder.root) { Response(200, model.inputStream(), spec.bytes) }
@@ -32,8 +37,117 @@ class ModelStoreTest {
         platform.nextRequestWorker().finish()
 
         assertArrayEquals(model, store.ready(spec)?.readBytes())
-        assertFalse(File(folder.root, "speech.part").exists())
+        assertFalse(part.exists())
         assertEquals(null, store.wanted())
+    }
+
+    @Test
+    fun replaced416CannotDeleteTheNewPiece() = assertReplacementPieceSurvives(416)
+
+    @Test
+    fun replaced200CannotTruncateTheNewPiece() = assertReplacementPieceSurvives(200)
+
+    private fun assertReplacementPieceSurvives(oldStatus: Int) {
+        val oldResponse = WorkerGate()
+        val newRead = WorkerGate()
+        val requests = AtomicInteger()
+        val prefix = model.copyOf(32)
+        val platform = TestPlatform(folder.root) {
+            when (requests.incrementAndGet()) {
+                1 -> Response(oldStatus)
+                2 -> Response(200, object : InputStream() {
+                    private var sentPrefix = false
+
+                    override fun read() = error("Expected a buffered read")
+
+                    override fun read(b: ByteArray, off: Int, len: Int): Int {
+                        if (sentPrefix) {
+                            newRead.pause()
+                            throw InterruptedException()
+                        }
+                        prefix.copyInto(b, off)
+                        sentPrefix = true
+                        return prefix.size
+                    }
+                })
+                else -> throw InterruptedException()
+            }
+        }
+        val store = ModelStore(platform, {}) { point ->
+            if (point == ModelStore.Checkpoint.RESPONSE_OWNED && requests.get() == 1) {
+                oldResponse.pause()
+            }
+        }
+        part.writeBytes(byteArrayOf(-1))
+        store.download(spec)
+        val old = platform.nextRequestWorker()
+        var replacement: Thread? = null
+        try {
+            oldResponse.awaitArrival()
+            store.cancel(spec)
+            store.download(spec)
+            replacement = platform.nextRequestWorker()
+            newRead.awaitArrival()
+            assertArrayEquals(prefix, part.readBytes())
+
+            oldResponse.release()
+            old.finish()
+
+            assertEquals("replacement piece length after HTTP $oldStatus", prefix.size.toLong(), part.length())
+            assertArrayEquals(prefix, part.readBytes())
+        } finally {
+            oldResponse.release()
+            newRead.release()
+            old.finish()
+            replacement?.finish()
+        }
+    }
+
+    @Test
+    fun cancelReturnsWhileTheWorkerIsStillParked() {
+        val response = WorkerGate()
+        val platform = TestPlatform(folder.root) { Response(200) }
+        val store = ModelStore(platform, {}) { point ->
+            if (point == ModelStore.Checkpoint.RESPONSE_OWNED) response.pause()
+        }
+        part.writeBytes(byteArrayOf(-1))
+        store.download(spec)
+        val worker = platform.nextRequestWorker()
+        try {
+            response.awaitArrival()
+            // A join of the parked worker would throw immediately on this caller.
+            Thread.currentThread().interrupt()
+            try {
+                store.cancel(spec)
+            } catch (_: InterruptedException) {
+                throw AssertionError("Cancel joined a live worker")
+            } finally {
+                Thread.interrupted()
+            }
+            assertTrue(worker.isAlive)
+            assertFalse(part.exists())
+            assertEquals(null, store.wanted())
+        } finally {
+            response.release()
+            worker.finish()
+        }
+        assertFalse(part.exists())
+    }
+
+    private class WorkerGate {
+        private val arrived = CountDownLatch(1)
+        private val proceed = Semaphore(0)
+
+        fun pause() {
+            arrived.countDown()
+            proceed.acquireUninterruptibly()
+        }
+
+        fun awaitArrival() {
+            assertTrue("The worker did not reach the gate", arrived.await(10, TimeUnit.SECONDS))
+        }
+
+        fun release() = proceed.release()
     }
 
     private class TestPlatform(
