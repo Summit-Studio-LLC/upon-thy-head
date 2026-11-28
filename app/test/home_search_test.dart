@@ -4,6 +4,7 @@ import 'package:upon_thy_head/data/blessing.dart';
 import 'package:upon_thy_head/home/home_screen.dart';
 import 'package:upon_thy_head/lock/lock.dart';
 import 'package:upon_thy_head/people/person.dart';
+import 'package:upon_thy_head/search/search_panel.dart';
 import 'package:upon_thy_head/sky/astro.dart';
 import 'package:upon_thy_head/strings.dart';
 
@@ -323,5 +324,105 @@ void main() {
     expect(marked, ['Lantern', 'lantern']);
     // two matches in the words beneath (the title's are in the head)
     expect(find.descendant(of: find.byKey(const ValueKey('search-toggle-multi')), matching: find.textContaining('2')), findsOneWidget);
+  });
+
+  double cardShown(WidgetTester t) => t.widget<Opacity>(find.ancestor(of: _panel, matching: find.byType(Opacity)).first).opacity;
+
+  testWidgets('search fades in from its button, and fades out before it goes', (t) async {
+    final h = homeFolder(t);
+    await t.runAsync(() => seedSearchBlessings(h));
+    await pumpHome(t, h);
+    await t.tap(find.byKey(const Key('search')));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 80));
+    expect(cardShown(t), inExclusiveRange(0, 1));
+    // the keyboard comes up with the fade, not after it
+    expect(t.widget<CupertinoTextField>(find.byKey(_field)).focusNode!.hasFocus, isTrue);
+    await t.pump(SearchPanel.opening);
+    expect(cardShown(t), 1);
+    await t.enterText(find.byKey(_field), 'lantern');
+    await settle(t);
+    final row = t.getCenter(_snippet(_deepMatch));
+
+    await t.tap(find.byKey(const Key('search-close')));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 60));
+    expect(_panel, findsOneWidget);
+    expect(cardShown(t), inExclusiveRange(0, 1));
+    // a tap on a match as it fades opens nothing
+    await t.tapAt(row);
+    await t.pump(SearchPanel.closing);
+    expect(_panel, findsNothing);
+    await settle(t);
+    expect(find.byKey(const Key('read-title')).hitTestable(), findsNothing);
+    expect(find.byKey(const Key('head-buttons')).hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('a match opened fades the panel out over its page', (t) async {
+    final h = homeFolder(t);
+    await t.runAsync(() => seedSearchBlessings(h));
+    await pumpHome(t, h);
+    await _search(t, 'lantern');
+    await t.tap(_snippet(_deepMatch));
+    // the store's read, then the panel starts to go
+    for (var i = 0; i < 20 && !t.widget<SearchPanel>(find.byType(SearchPanel)).leaving; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+      await t.pump();
+    }
+    await t.pump(const Duration(milliseconds: 60));
+    expect(_panel, findsOneWidget);
+    expect(cardShown(t), inExclusiveRange(0, 1));
+    await settle(t);
+    _onReadPage(t, _ownTitle, paragraph: _deepMatch);
+  });
+
+  testWidgets('a lock removes search at once, with no fade', (t) async {
+    final h = homeFolder(t);
+    await t.runAsync(() => seedSearchBlessings(h));
+    await pumpHome(t, h);
+    final lock = t.widget<HomeScreen>(find.byType(HomeScreen)).lock!;
+    (lock.api as NoLockApi).methodIs = LockMethod.faceId;
+    await lock.recheck();
+    await _search(t, 'lantern');
+    lock.lock();
+    await t.pump();
+    expect(lock.locked, isTrue);
+    expect(_panel, findsNothing);
+    expect(find.textContaining('lantern', findRichText: true, skipOffstage: false), findsNothing);
+
+    // nor in the middle of a fade out
+    expect(await lock.unlock(), isTrue);
+    await settle(t);
+    await _search(t, 'lantern');
+    await t.tap(find.byKey(const Key('search-close')));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 40));
+    expect(_panel, findsOneWidget);
+    lock.lock();
+    await t.pump();
+    expect(_panel, findsNothing);
+    expect(find.textContaining('lantern', findRichText: true, skipOffstage: false), findsNothing);
+  });
+
+  testWidgets('search opened again as it fades out comes back fresh', (t) async {
+    final h = homeFolder(t);
+    await t.runAsync(() => seedSearchBlessings(h));
+    await pumpHome(t, h);
+    await _search(t, 'lantern');
+    await t.tap(find.byKey(const Key('search-close')));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 60));
+    // the head is back under the fading panel, so search can be tapped again
+    await t.tap(find.byKey(const Key('search')));
+    await settle(t);
+    expect(_panel, findsOneWidget);
+    expect(cardShown(t), 1);
+    final field = t.widget<CupertinoTextField>(find.byKey(_field));
+    expect(field.controller!.text, isEmpty);
+    expect(field.focusNode!.hasFocus, isTrue);
+    expect(_snippet(_deepMatch), findsNothing);
+    await t.tap(find.byKey(const Key('search-close')));
+    await settle(t);
+    expect(_panel, findsNothing);
   });
 }

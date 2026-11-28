@@ -247,6 +247,10 @@ void main() {
         await activate(t, Strings.searchBlessings);
         await home.settle(t);
         await activate(t, Strings.searchBlessings, action: SemanticsAction.dismiss);
+        // fading out, it is already gone for a screen reader, and the head is back
+        expect(pressable(t), isNot(contains(Strings.close)));
+        expect(pressable(t), contains(Strings.more));
+        await home.settle(t);
         expect(find.byKey(const Key('search-panel')), findsNothing);
       });
 

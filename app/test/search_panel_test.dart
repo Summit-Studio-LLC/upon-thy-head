@@ -1,12 +1,16 @@
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:upon_thy_head/data/blessing.dart';
 import 'package:upon_thy_head/search/search.dart';
 import 'package:upon_thy_head/search/search_panel.dart';
 import 'package:upon_thy_head/sky/astro.dart';
+import 'package:upon_thy_head/strings.dart';
 import 'package:upon_thy_head/theme.dart';
+
+import 'support/semantics.dart';
 
 final _blessing = Blessing(
   id: 'test',
@@ -46,6 +50,10 @@ Future<void> _show(
   VoidCallback? onClose,
   Size size = const Size(402, 874),
   double scale = 1,
+  ValueListenable<bool>? leaving,
+  VoidCallback? onGone,
+  bool still = false,
+  Duration settle = const Duration(milliseconds: 250),
 }) async {
   t.view.devicePixelRatio = 1;
   t.view.physicalSize = size;
@@ -58,18 +66,36 @@ Future<void> _show(
           textScaler: TextScaler.linear(scale),
           padding: const EdgeInsets.only(top: 54),
           viewInsets: const EdgeInsets.only(bottom: 285),
+          disableAnimations: still,
         ),
-        child: SearchPanel(
-          palette: Palette.lamplight,
-          search: search,
-          onOpen: onOpen ?? (_, _) {},
-          onClose: onClose ?? () {},
+        child: ValueListenableBuilder<bool>(
+          valueListenable: leaving ?? ValueNotifier(false),
+          builder: (context, going, _) => SearchPanel(
+            palette: Palette.lamplight,
+            search: search,
+            onOpen: onOpen ?? (_, _) {},
+            onClose: onClose ?? () {},
+            leaving: going,
+            onGone: onGone,
+          ),
         ),
       ),
     ),
   );
-  await t.pump(const Duration(milliseconds: 250));
+  await t.pump(settle);
 }
+
+final _card = find.byKey(const Key('search-panel'));
+
+/// How much of the panel shows: the card's own fade, and the dimmed sky's.
+({double card, double sky}) _shown(WidgetTester t) => (
+  card: t.widget<Opacity>(find.ancestor(of: _card, matching: find.byType(Opacity)).first).opacity,
+  // the dimmed sky is the panel's first fade
+  sky: t
+      .widget<FadeTransition>(find.descendant(of: find.byType(SearchPanel), matching: find.byType(FadeTransition)).first)
+      .opacity
+      .value,
+);
 
 void main() {
   testWidgets('focuses a private field, debounces, and drops an older answer', (t) async {
@@ -124,12 +150,16 @@ void main() {
     expect(find.text('the light returns…', findRichText: true), findsOneWidget);
     expect(find.text('The spoken words'), findsOneWidget);
     final toggle = find.byKey(const Key('search-toggle-test'));
-    expect(find.descendant(of: toggle, matching: find.text('5 ▴')), findsOneWidget);
+    double turns() => t.widget<AnimatedRotation>(find.descendant(of: toggle, matching: find.byType(AnimatedRotation))).turns;
+    expect(find.descendant(of: toggle, matching: find.text('5')), findsOneWidget);
+    expect(find.descendant(of: toggle, matching: find.text(' ▴')), findsOneWidget);
+    expect(turns(), 0);
     await t.tap(toggle);
     await t.pumpAndSettle();
     expect(words, findsNothing);
     expect(find.text(_blessing.title), findsOneWidget);
-    expect(find.descendant(of: toggle, matching: find.text('5 ▾')), findsOneWidget);
+    // the arrow turns to point down
+    expect(turns(), .5);
     await t.tap(toggle);
     await t.pumpAndSettle();
     await t.tap(words);
@@ -177,4 +207,161 @@ void main() {
       expect(bounds.bottom, lessThanOrEqualTo(size.height - 285));
     });
   }
+
+  testWidgets('the panel and the dimmed sky fade in together, with the field focused at once', (t) async {
+    await _show(t, search: (_) async => [], settle: Duration.zero);
+    expect(_shown(t), (card: 0, sky: 0));
+    expect(t.widget<CupertinoTextField>(find.byKey(_field)).focusNode!.hasFocus, isTrue);
+    await t.pump(const Duration(milliseconds: 60));
+    final early = _shown(t);
+    expect(early.card, inExclusiveRange(0, 1));
+    expect(early.sky, early.card);
+    await t.pump(const Duration(milliseconds: 60));
+    expect(_shown(t).card, greaterThan(early.card));
+    await t.pump(SearchPanel.opening);
+    expect(_shown(t), (card: 1, sky: 1));
+  });
+
+  testWidgets('closing fades out, takes no touch meanwhile, and only then is gone', (t) async {
+    final leaving = ValueNotifier(false);
+    addTearDown(leaving.dispose);
+    var closed = 0, gone = 0;
+    final opened = <Blessing>[];
+    await _show(
+      t,
+      search: (_) async => [_group],
+      leaving: leaving,
+      onClose: () => closed++,
+      onGone: () => gone++,
+      onOpen: (b, _) => opened.add(b),
+    );
+    await t.enterText(find.byKey(_field), 'light');
+    await t.pump(const Duration(milliseconds: 130));
+    await t.pumpAndSettle();
+    final title = t.getCenter(find.text(_blessing.title));
+    leaving.value = true;
+    await t.pump();
+    expect(t.testTextInput.isVisible, isFalse, reason: 'the keyboard goes down with the fade');
+    await t.pump(const Duration(milliseconds: 60));
+    expect(_shown(t).card, inExclusiveRange(0, 1));
+    // taps on the fading panel do nothing
+    await t.tapAt(title);
+    await t.tap(find.byKey(const Key('search-close')), warnIfMissed: false);
+    await t.tapAt(const Offset(200, 560));
+    expect(closed, 0);
+    expect(opened, isEmpty);
+    expect(gone, 0);
+    await t.pump(SearchPanel.closing);
+    expect(_shown(t).card, 0);
+    expect(gone, 1);
+  });
+
+  testWidgets('fading out, it says nothing to a screen reader', (t) async {
+    final handle = t.ensureSemantics();
+    final leaving = ValueNotifier(false);
+    addTearDown(leaving.dispose);
+    await _show(t, search: (_) async => [_group], leaving: leaving);
+    await t.enterText(find.byKey(_field), 'light');
+    await t.pump(const Duration(milliseconds: 130));
+    await t.pumpAndSettle();
+    String said() => semanticsNodes(t).map((n) => n.getSemanticsData().label).join('\n');
+    expect(said(), contains(_blessing.title));
+    leaving.value = true;
+    await t.pump();
+    expect(said(), isNot(contains(_blessing.title)));
+    expect(said(), isNot(contains(Strings.close)));
+    handle.dispose();
+  });
+
+  testWidgets('opened again while fading out, it fades back in as a fresh search', (t) async {
+    final leaving = ValueNotifier(false);
+    addTearDown(leaving.dispose);
+    var gone = 0;
+    await _show(t, search: (_) async => [_group], leaving: leaving, onGone: () => gone++);
+    await t.enterText(find.byKey(_field), 'light');
+    await t.pump(const Duration(milliseconds: 130));
+    await t.pumpAndSettle();
+    leaving.value = true;
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 80));
+    final mid = _shown(t).card;
+    leaving.value = false;
+    await t.pump();
+    // from where the fade had got to, not from nothing
+    expect(_shown(t).card, closeTo(mid, .05));
+    await t.pumpAndSettle();
+    expect(gone, 0);
+    expect(_shown(t), (card: 1, sky: 1));
+    final field = t.widget<CupertinoTextField>(find.byKey(_field));
+    expect(field.controller!.text, isEmpty);
+    expect(field.focusNode!.hasFocus, isTrue);
+    expect(find.text(_blessing.title), findsNothing);
+    expect(find.text(Strings.searchEmpty), findsOneWidget);
+  });
+
+  testWidgets('with Reduce Motion it appears and goes at once', (t) async {
+    final leaving = ValueNotifier(false);
+    addTearDown(leaving.dispose);
+    var gone = 0;
+    await _show(t, search: (_) async => [_group], leaving: leaving, onGone: () => gone++, still: true, settle: Duration.zero);
+    expect(_shown(t), (card: 1, sky: 1));
+    await t.enterText(find.byKey(_field), 'light');
+    await t.pump(const Duration(milliseconds: 130));
+    await t.pump();
+    // no cross-fade: the status has gone and the matches are all there at once
+    expect(find.text(Strings.searchEmpty), findsNothing);
+    expect(find.text('…Keep the light', findRichText: true), findsOneWidget);
+    await t.tap(find.byKey(const Key('search-toggle-test')));
+    await t.pump();
+    expect(find.text('…Keep the light', findRichText: true), findsNothing);
+    leaving.value = true;
+    await t.pump();
+    expect(_shown(t).card, 0);
+    await t.pump();
+    expect(gone, 1);
+  });
+
+  testWidgets('the clear button, the matches and the status fade rather than cut', (t) async {
+    final handle = t.ensureSemantics();
+    await _show(t, search: (_) async => [_group]);
+    Finder clear() => find.byKey(const Key('search-clear'));
+    double opacityOf(Finder f) => t.widget<FadeTransition>(find.ancestor(of: f, matching: find.byType(FadeTransition)).first).opacity.value;
+
+    await t.enterText(find.byKey(_field), 'light');
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 60));
+    expect(opacityOf(clear()), inExclusiveRange(0, 1));
+    // the first letter: the status fades, keeping its room, until the answer comes
+    final height = t.getSize(_card).height;
+    expect(opacityOf(find.text(Strings.searchEmpty)), inExclusiveRange(0, 1));
+    await t.pump(const Duration(milliseconds: 60));
+    expect(t.getSize(_card).height, height);
+    await t.pump(const Duration(milliseconds: 40));
+    final words = find.text('…Keep the light', findRichText: true);
+    expect(opacityOf(words), inExclusiveRange(0, 1));
+    expect(t.getSize(_card).height, inExclusiveRange(height, 874));
+    await t.pumpAndSettle();
+    expect(opacityOf(words), 1);
+
+    // folding a group away: its matches shrink and fade, and are gone for a screen reader at once
+    await t.tap(find.byKey(const Key('search-toggle-test')));
+    await t.pump();
+    expect(semanticsNodes(t).map((n) => n.getSemanticsData().label), isNot(contains(contains('Keep the light'))));
+    await t.pump(const Duration(milliseconds: 60));
+    expect(words, findsOneWidget);
+    final folding = t.widget<Opacity>(find.ancestor(of: words, matching: find.byType(Opacity)).first).opacity;
+    expect(folding, inExclusiveRange(0, 1));
+    await t.pumpAndSettle();
+    expect(words, findsNothing);
+
+    // cleared: the button fades out and is gone for a screen reader at once
+    await t.tap(clear());
+    await t.pump();
+    expect(pressable(t), isNot(contains(Strings.clearSearch)));
+    await t.pump(const Duration(milliseconds: 60));
+    expect(opacityOf(clear()), inExclusiveRange(0, 1));
+    await t.pumpAndSettle();
+    expect(clear(), findsNothing);
+    handle.dispose();
+  });
 }

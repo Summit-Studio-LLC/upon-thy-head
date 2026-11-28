@@ -181,6 +181,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// the glass menu it morphs into leave the tree with the head).
   bool _skyMenuOpen = false;
   Object? _searchSession;
+
+  /// Search was just closed and is fading out; [SearchPanel.onGone] removes it. Anything that must
+  /// hide blessings (the lock) removes it at once instead.
+  bool _searchFading = false;
   late final BlessingSearch? _search = _store is SqliteBlessingStore ? BlessingSearch(_store as SqliteBlessingStore) : null;
   // the capsule's menu, so Android's back closes it rather than leaving the app
   final _skyMenu = GlassMenuController();
@@ -449,8 +453,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // the sky's menu, with its names and counts, goes at once: the locked head has no capsule, and
     // the menu goes with it
     _skyMenuOpen = false;
-    // Removing the panel clears its query and invalidates any answer still on its way.
+    // Removing the panel clears its query and invalidates any answer still on its way. It goes at
+    // once, with no fade: not one frame of it may show while locked.
     _searchSession = null;
+    _searchFading = false;
     _readParagraph = null;
     _personKey.currentState?.closeSheet();
     // the system share sheet goes too, with anything made for it
@@ -2569,10 +2575,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     setState(() {
       _list = false;
       _searchSession = Object();
+      _searchFading = false;
     });
   }
 
-  void _closeSearch() => setState(() => _searchSession = null);
+  /// Closed by the person (Close, the dimmed sky, Escape, a pull down, Back, a screen reader's
+  /// dismiss, or a result opened): it fades out, then goes.
+  void _closeSearch() {
+    if (_searchSession == null) return;
+    setState(() {
+      _searchSession = null;
+      _searchFading = !MediaQuery.disableAnimationsOf(context);
+    });
+  }
+
+  void _searchGone() {
+    if (_searchFading) setState(() => _searchFading = false);
+  }
 
   Future<void> _openSearchResult(Blessing result, int? paragraph) async {
     final session = _searchSession;
@@ -2891,7 +2910,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       left: 24,
                       right: 12,
                       top: top,
-                      child: Opacity(opacity: _searchSession == null ? 1 : 0, child: KeyedSubtree(key: _headKey, child: _head(p))),
+                      child: AnimatedOpacity(
+                        opacity: _searchSession == null ? 1 : 0,
+                        // in step with the panel's own fade over it
+                        duration: MediaQuery.disableAnimationsOf(context)
+                            ? Duration.zero
+                            : _searchSession == null
+                            ? SearchPanel.closing
+                            : SearchPanel.opening,
+                        curve: easeOut,
+                        // closed, its buttons are back for a screen reader at once, not after the fade
+                        alwaysIncludeSemantics: _searchSession == null,
+                        child: KeyedSubtree(key: _headKey, child: _head(p)),
+                      ),
                     ),
                   ],
                 ),
@@ -3205,13 +3236,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               bottom: 120,
               child: ReceiveNotice(palette: p, on: _noticeOn && !_locked, text: _noticeText),
             ),
-            if (!_locked && _stage == Stage.home && _searchSession != null)
+            // a closed panel may finish its fade over a page opened from it; never while locked
+            if (!_locked && (_searchSession != null ? _stage == Stage.home : _searchFading))
               Positioned.fill(
                 child: SearchPanel(
                   palette: p,
                   search: _search!.search,
                   onOpen: _openSearchResult,
                   onClose: _closeSearch,
+                  leaving: _searchSession == null,
+                  onGone: _searchGone,
                 ),
               ),
             if (widget.showStats)

@@ -22,18 +22,39 @@ class SearchPanel extends StatefulWidget {
     required this.search,
     required this.onOpen,
     required this.onClose,
+    this.leaving = false,
+    this.onGone,
   });
+
+  /// It fades in over [opening] and out, a little faster, over [closing] (ease out both ways), and
+  /// its own small changes take [quick]. With Reduce Motion each is instant.
+  static const opening = Duration(milliseconds: 240);
+  static const closing = Duration(milliseconds: 170);
+  static const quick = Duration(milliseconds: 160);
 
   final Palette palette;
   final Future<List<SearchGroup>> Function(String query) search;
   final void Function(Blessing blessing, int? paragraph) onOpen;
   final VoidCallback onClose;
 
+  /// Closed and fading out: it takes no touch and says nothing to a screen reader, and calls
+  /// [onGone] once it has gone. Back to false (search opened again mid-fade), it fades in afresh.
+  final bool leaving;
+  final VoidCallback? onGone;
+
   @override
   State<SearchPanel> createState() => _SearchPanelState();
 }
 
-class _SearchPanelState extends State<SearchPanel> {
+class _SearchPanelState extends State<SearchPanel> with SingleTickerProviderStateMixin {
+  late final AnimationController _shown = AnimationController(
+    vsync: this,
+    duration: SearchPanel.opening,
+    reverseDuration: SearchPanel.closing,
+  );
+  // out the same curve played backwards, so a close answers the finger at once and settles
+  late final Animation<double> _eased = CurvedAnimation(parent: _shown, curve: easeOut, reverseCurve: easeOut.flipped);
+  bool _started = false;
   final _text = TextEditingController();
   final _focus = FocusNode();
   final _collapsed = <String>{};
@@ -42,6 +63,59 @@ class _SearchPanelState extends State<SearchPanel> {
   int _generation = 0;
   bool _failed = false;
   double _pull = 0;
+
+  /// What the results said last, kept (unseen) while the first answer is worked out so the panel
+  /// keeps its height rather than shrinking at the first letter and growing at the answer.
+  String _lastStatus = Strings.searchEmpty;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _shown.value = 1;
+    } else {
+      _shown.forward();
+    }
+  }
+
+  @override
+  void didUpdateWidget(SearchPanel old) {
+    super.didUpdateWidget(old);
+    if (widget.leaving == old.leaving) return;
+    final still = MediaQuery.disableAnimationsOf(context);
+    // an answer still on its way is not shown, whether the panel is going or starting again
+    _debounce?.cancel();
+    _generation++;
+    if (widget.leaving) {
+      // the keyboard goes down with the fade
+      _focus.unfocus();
+      if (still) {
+        _shown.value = 0;
+        WidgetsBinding.instance.addPostFrameCallback((_) => _gone());
+      } else {
+        _shown.reverse().then((_) => _gone());
+      }
+      return;
+    }
+    // opened again before it had gone: a fresh search, as if newly opened
+    _text.clear();
+    _groups = null;
+    _failed = false;
+    _collapsed.clear();
+    _lastStatus = Strings.searchEmpty;
+    _focus.requestFocus();
+    if (still) {
+      _shown.value = 1;
+    } else {
+      _shown.forward();
+    }
+  }
+
+  void _gone() {
+    if (mounted && widget.leaving) widget.onGone?.call();
+  }
 
   void _change(String text) {
     final generation = ++_generation;
@@ -82,6 +156,7 @@ class _SearchPanelState extends State<SearchPanel> {
     _generation++;
     _text.dispose();
     _focus.dispose();
+    _shown.dispose();
     super.dispose();
   }
 
@@ -89,7 +164,14 @@ class _SearchPanelState extends State<SearchPanel> {
   Widget build(BuildContext context) {
     final p = widget.palette;
     final inset = MediaQuery.viewInsetsOf(context).bottom;
-    return BlockSemantics(
+    final leaving = widget.leaving;
+    // fading out, it is already gone for touch and for a screen reader: the sky under it answers
+    return IgnorePointer(
+      ignoring: leaving,
+      child: ExcludeSemantics(
+      excluding: leaving,
+      child: BlockSemantics(
+      blocking: !leaving,
       child: Stack(
         children: [
           Positioned.fill(
@@ -97,7 +179,8 @@ class _SearchPanelState extends State<SearchPanel> {
               behavior: HitTestBehavior.opaque,
               excludeFromSemantics: true,
               onTap: widget.onClose,
-              child: ColoredBox(color: p.ground.withValues(alpha: .58)),
+              // the dimmed sky and the panel come and go together
+              child: FadeTransition(opacity: _eased, child: ColoredBox(color: p.ground.withValues(alpha: .58))),
             ),
           ),
           Positioned.fill(
@@ -116,18 +199,16 @@ class _SearchPanelState extends State<SearchPanel> {
                       explicitChildNodes: true,
                       label: Strings.searchBlessings,
                       onDismiss: widget.onClose,
-                      child: TweenAnimationBuilder<double>(
-                        duration: MediaQuery.disableAnimationsOf(context)
-                            ? Duration.zero
-                            : const Duration(milliseconds: 220),
-                        curve: easeOut,
-                        tween: Tween(begin: 0, end: 1),
-                        builder: (context, value, child) => Transform.translate(
-                          offset: Offset(0, -10 * (1 - value)),
+                      child: AnimatedBuilder(
+                        animation: _eased,
+                        // it settles a few points down and grows a little, from about where the search
+                        // button sits (the left of the three at the top right)
+                        builder: (context, child) => Transform.translate(
+                          offset: Offset(0, -8 * (1 - _eased.value)),
                           child: Transform.scale(
-                            scaleX: .90 + .10 * value,
-                            alignment: Alignment.topRight,
-                            child: Opacity(opacity: value, child: child),
+                            scale: .96 + .04 * _eased.value,
+                            alignment: const Alignment(.4, -1),
+                            child: Opacity(opacity: _eased.value, child: child),
                           ),
                         ),
                         child: _panel(p),
@@ -139,6 +220,8 @@ class _SearchPanelState extends State<SearchPanel> {
             ),
           ),
         ],
+      ),
+      ),
       ),
     );
   }
@@ -211,18 +294,20 @@ class _SearchPanelState extends State<SearchPanel> {
                   child: SizedBox.square(dimension: 20, child: GlyphIcon(Glyph.search, color: p.ink2)),
                 ),
                 Expanded(child: _field(p)),
-                if (_text.text.isNotEmpty)
-                  IconBtn(
-                    key: const Key('search-clear'),
-                    icon: Glyph.cross,
-                    iconSize: 18,
-                    color: p.ink2,
-                    palette: p,
-                    semantics: Strings.clearSearch,
-                    onTap: _clear,
-                  )
-                else
-                  const SizedBox(width: 12, height: 44),
+                _Swap(
+                  alignment: Alignment.centerRight,
+                  child: _text.text.isNotEmpty
+                      ? IconBtn(
+                          key: const Key('search-clear'),
+                          icon: Glyph.cross,
+                          iconSize: 18,
+                          color: p.ink2,
+                          palette: p,
+                          semantics: Strings.clearSearch,
+                          onTap: _clear,
+                        )
+                      : const SizedBox(width: 12, height: 44),
+                ),
               ],
             ),
           ),
@@ -288,21 +373,36 @@ class _SearchPanelState extends State<SearchPanel> {
         : groups != null && groups.isEmpty
         ? Strings.searchNoMatches
         : null;
+    Widget said(String words) =>
+        Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 18), child: Text(words, style: sans(14, 20, p.ink2)));
+    final Widget shown;
     if (status != null) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 18),
-        child: Text(status, style: sans(14, 20, p.ink2)),
+      _lastStatus = status;
+      shown = KeyedSubtree(key: ValueKey('status $status'), child: said(status));
+    } else if (groups == null) {
+      // the first answer is on its way: the last words fade, keeping their room, until it comes
+      shown = KeyedSubtree(
+        key: const ValueKey('waiting'),
+        child: ExcludeSemantics(child: Opacity(opacity: 0, child: said(_lastStatus))),
+      );
+    } else {
+      // one list, kept in place as answers change it, so a screen reader's place in it is kept
+      shown = Padding(
+        key: const ValueKey('groups'),
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+        child: Column(
+          children: [
+            for (final group in groups) ...[Container(height: 1, color: p.ink.withValues(alpha: .10)), _group(p, group)],
+          ],
+        ),
       );
     }
-    if (groups == null) return const SizedBox(height: 6);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-      child: Column(
-        children: [
-          for (final group in groups) ...[Container(height: 1, color: p.ink.withValues(alpha: .10)), _group(p, group)],
-        ],
-      ),
-    );
+    final swap = _Swap(alignment: Alignment.topCenter, child: shown);
+    // the panel takes its new height smoothly. With Reduce Motion it simply takes it (an AnimatedSize
+    // with no duration marks itself for layout during its own layout, and Flutter throws).
+    return MediaQuery.disableAnimationsOf(context)
+        ? swap
+        : AnimatedSize(duration: SearchPanel.quick, curve: easeOut, alignment: Alignment.topCenter, child: swap);
   }
 
   Widget _group(Palette p, SearchGroup group) {
@@ -355,7 +455,14 @@ class _SearchPanelState extends State<SearchPanel> {
                 maxScaleFactor: 1.6,
                 child: PillBtn(
                   key: ValueKey('search-toggle-${b.id}'),
-                  label: '$count ${open ? '▴' : '▾'}',
+                  label: '$count',
+                  // the arrow turns, rather than swapping, as the matches unfold or fold away
+                  trailing: AnimatedRotation(
+                    turns: open ? 0 : .5,
+                    duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : SearchPanel.quick,
+                    curve: easeOut,
+                    child: Text(' ▴', style: sans(14, 17.5, p.ink, weight: FontWeight.w500, tracking: -.005)),
+                  ),
                   semanticsLabel: Strings.searchToggle(count, expanded: open),
                   palette: p,
                   kind: PillKind.tonal,
@@ -366,8 +473,13 @@ class _SearchPanelState extends State<SearchPanel> {
               ),
           ],
         ),
-        if (open || !canCollapse)
-          for (final snippet in rows) _snippet(p, b, snippet),
+        _Unfold(
+          open: open || !canCollapse,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [for (final snippet in rows) _snippet(p, b, snippet)],
+          ),
+        ),
       ],
     );
   }
@@ -438,4 +550,134 @@ class _SearchPanelState extends State<SearchPanel> {
       ),
     );
   }
+}
+
+
+/// Shows [child], and given a child with a new key, fades the old one out as the new one fades in
+/// ([SearchPanel.quick], ease out). The one going takes no touch and is gone for a screen reader
+/// from the moment it starts to go. With Reduce Motion the new one simply replaces it.
+class _Swap extends StatelessWidget {
+  const _Swap({required this.alignment, required this.child});
+  final Alignment alignment;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => AnimatedSwitcher(
+    duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : SearchPanel.quick,
+    switchInCurve: easeOut,
+    switchOutCurve: easeOut,
+    layoutBuilder: (current, previous) =>
+        Stack(alignment: alignment, children: [...previous, ?current]),
+    transitionBuilder: (child, animation) => FadeTransition(
+      opacity: animation,
+      child: _Going(animation: animation, child: child),
+    ),
+    child: child,
+  );
+}
+
+/// The one an [AnimatedSwitcher] is taking away: no touch, and nothing to a screen reader.
+class _Going extends StatefulWidget {
+  const _Going({required this.animation, required this.child});
+  final Animation<double> animation;
+  final Widget child;
+
+  @override
+  State<_Going> createState() => _GoingState();
+}
+
+class _GoingState extends State<_Going> {
+  bool get _going => switch (widget.animation.status) {
+    AnimationStatus.reverse || AnimationStatus.dismissed => true,
+    _ => false,
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    widget.animation.addStatusListener(_status);
+  }
+
+  @override
+  void didUpdateWidget(_Going old) {
+    super.didUpdateWidget(old);
+    if (old.animation == widget.animation) return;
+    old.animation.removeStatusListener(_status);
+    widget.animation.addStatusListener(_status);
+  }
+
+  @override
+  void dispose() {
+    widget.animation.removeStatusListener(_status);
+    super.dispose();
+  }
+
+  void _status(AnimationStatus _) {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+    ignoring: _going,
+    child: ExcludeSemantics(excluding: _going, child: widget.child),
+  );
+}
+
+/// A group's matches beneath its head: they unfold (height and fade, [SearchPanel.quick], ease
+/// out) and fold away. Folded, they take no touch and are gone for a screen reader at once; folded
+/// away entirely, they are not built.
+class _Unfold extends StatefulWidget {
+  const _Unfold({required this.open, required this.child});
+  final bool open;
+  final Widget child;
+
+  @override
+  State<_Unfold> createState() => _UnfoldState();
+}
+
+class _UnfoldState extends State<_Unfold> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: SearchPanel.quick,
+    value: widget.open ? 1 : 0,
+  );
+  late final Animation<double> _eased = CurvedAnimation(parent: _c, curve: easeOut, reverseCurve: easeOut.flipped);
+
+  @override
+  void didUpdateWidget(_Unfold old) {
+    super.didUpdateWidget(old);
+    if (old.open == widget.open) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _c.value = widget.open ? 1 : 0;
+    } else if (widget.open) {
+      _c.forward();
+    } else {
+      _c.reverse();
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _eased,
+    builder: (context, child) {
+      if (!widget.open && _c.isDismissed) return const SizedBox(width: double.infinity);
+      return ClipRect(
+        child: Align(
+          alignment: Alignment.topCenter,
+          heightFactor: _eased.value,
+          child: Opacity(opacity: _eased.value, child: child),
+        ),
+      );
+    },
+    child: IgnorePointer(
+      ignoring: !widget.open,
+      child: ExcludeSemantics(excluding: !widget.open, child: widget.child),
+    ),
+  );
 }
