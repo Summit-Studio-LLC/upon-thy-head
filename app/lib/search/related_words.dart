@@ -35,7 +35,7 @@ const relatedWords = <List<String>>[
   ['baby', 'babies', 'infant', 'infants', 'bebé', 'bebés', 'recién nacido', 'recién nacida'],
   ['birth', 'births', 'childbirth', 'nacimiento', 'nacimientos', 'nacer', 'nació', 'parto', 'partos', 'dar a luz'],
   ['pregnancy', 'pregnant', 'embarazo', 'embarazada'],
-  ['marriage', 'marry', 'married', 'wedding', 'weddings', 'matrimonio', 'casar*', 'casado', 'casada', 'boda', 'bodas'],
+  ['marriage', 'marry', 'married', 'wedding', 'weddings', 'matrimonio', 'casar', 'casarse', 'casarte', 'casarás', 'casará', 'casado', 'casada', 'boda', 'bodas'],
   ['sealing', 'sealed', 'sellamiento', 'sellado', 'sellada'],
   ['spouse', 'spouses', 'husband', 'husbands', 'wife', 'wives', 'cónyuge', 'cónyuges', 'esposo', 'esposa', 'esposos', 'esposas', 'marido'],
   ['job', 'jobs', 'employment', 'livelihood', 'trabajo', 'trabajos', 'trabajar', 'empleo', 'empleos', 'sustento'],

@@ -154,9 +154,12 @@ void main() {
     // seven in English), and Spanish only where a father is not the Padre Celestial
     expect(await ids('father'), unorderedEquals(['dad', 'kids', 'temple', 'savior', 'baby', 'plain1', 'plain2', 'papa']));
     // typos of the words every blessing holds are still mended
-    for (final typo in ['prieshtood', 'preisthood', 'priestood', 'blesing', 'melchisedek', 'authorty']) {
+    for (final typo in ['prieshtood', 'preisthood', 'priestood', 'melchisedek', 'authorty']) {
       expect(await ids(typo), isNotEmpty, reason: typo);
     }
+    // but not a 7-letter word one letter off one of them: it has the shape of a real word
+    // ("sealing" and "healing"), so "blesing" is left to the person
+    expect(await ids('blesing'), isEmpty);
     // and a short real word is still not taken for a common one ("peace" is not "place")
     expect(await ids('peace'), isEmpty);
   });
@@ -193,6 +196,42 @@ void main() {
     expect(await ids('misiones'), contains('missions'));
     expect(await ids('marriage'), contains('casaras'));
     expect(await ids('study'), contains('estudios'));
+  });
+
+  test('a real word one letter off a common word is not taken for it', () async {
+    for (final id in ['a', 'b']) {
+      await store.create(make(id, 'May healing come. Your Heavenly Father knows you.'));
+    }
+    Future<List<String>> ids(String query) async => (await search.search(query)).map((r) => r.blessing.id).toList();
+    expect(await ids('sealing'), isEmpty);
+    expect(await ids('fathers'), isEmpty);
+    expect(await ids('dad'), isEmpty);
+    expect(await ids('haeling'), unorderedEquals(['a', 'b']));
+  });
+
+  test('a father before a sentence break is a father; a child of a Heavenly Father is not', () async {
+    await store.create(make('father', 'Listen to your father. In heaven, you will see him again.'));
+    await store.create(make('daughter', 'You are a daughter of your Heavenly Father.'));
+    await store.create(make('hija', 'Eres hija de nuestro Padre Celestial.'));
+    Future<List<String>> ids(String query) async => (await search.search(query)).map((r) => r.blessing.id).toList();
+    expect(await ids('dad'), ['father']);
+    expect(await ids('daughter'), ['daughter']);
+    expect(await ids('hija'), ['hija']);
+  });
+
+  test('a form of a marked stem widens both ways, and casar is the verb only', () async {
+    await store.create(make('illness', 'Healed of an illness.'));
+    await store.create(make('hope', 'Keep your hope.'));
+    await store.create(make('study', 'Your study will bless you.'));
+    await store.create(make('marry', 'You will marry in the temple.'));
+    await store.create(make('surname', 'Conocerás a la familia Casariego.'));
+    Future<List<String>> ids(String query) async => (await search.search(query)).map((r) => r.blessing.id).toList();
+    expect(await ids('enfermedades'), ['illness']);
+    expect(await ids('esperanzas'), ['hope']);
+    expect(await ids('esperanzado'), ['hope']);
+    expect(await ids('estudios'), ['study']);
+    expect(await ids('casarás'), ['marry']);
+    expect(await ids('marriage'), ['marry']);
   });
 
   for (final (query, unrelated) in [

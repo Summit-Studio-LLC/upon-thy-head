@@ -388,11 +388,18 @@ class _RelatedTerm {
 /// The set phrases each father and child word is not counted inside (see [_RelatedTerm.setPhrases]).
 final _setPhrases = () {
   const fathers = ['father', 'fathers', 'padre', 'padres'];
-  const children = ['child', 'children', 'hijo', 'hijos', 'hija', 'hijas', 'daughter', 'daughters'];
-  const phrases = [
-    'heavenly father', 'eternal father', 'father in heaven', 'padre celestial', 'padre eterno', 'padre en los cielos',
-    'child of god', 'children of god', 'daughter of god', 'daughters of god',
-    'hijo de dios', 'hijos de dios', 'hija de dios', 'hijas de dios',
+  const english = ['child', 'children', 'daughter', 'daughters'], spanish = ['hijo', 'hijos', 'hija', 'hijas'];
+  const children = [...english, ...spanish];
+  // Only phrases whose words before the family word hold it there: "Father in Heaven" is left out,
+  // since "your father. In heaven…" reads the same once the punctuation is gone.
+  final phrases = [
+    'heavenly father', 'eternal father', 'padre celestial', 'padre eterno',
+    for (final child in english)
+      for (final whose in ['god', 'heavenly father', 'your heavenly father', 'our heavenly father', 'the heavenly father'])
+        '$child of $whose',
+    for (final child in spanish)
+      for (final whose in ['de dios', 'del padre celestial', 'de tu padre celestial', 'de nuestro padre celestial', 'de vuestro padre celestial'])
+        '$child $whose',
   ];
   return {
     for (final word in [...fathers, ...children])
@@ -412,6 +419,23 @@ final _relatedWords = {
     for (final term in group)
       if (term.words.length == 1) term.words.single: group,
 };
+
+/// The marked stems ("enfermedad*"): a typed word that starts with one reaches its group too, so
+/// "enfermedades" finds "illness" as "illness" finds "enfermedades".
+final _relatedStems = {
+  for (final group in _relatedGroups)
+    for (final term in group)
+      if (term.prefix) term.words.single: group,
+};
+
+List<_RelatedTerm>? _groupOf(String word) {
+  final whole = _relatedWords[word];
+  if (whole != null) return whole;
+  for (final MapEntry(key: stem, value: group) in _relatedStems.entries) {
+    if (word.startsWith(stem)) return group;
+  }
+  return null;
+}
 
 final _relatedPhrases = {
   for (final group in _relatedGroups)
@@ -480,7 +504,7 @@ _RelatedQuery? _relatedQuery(List<String> words) {
     final word = words[start];
     final typed = phrase ?? _RelatedTerm([word], prefix: true);
     start += typed.words.length;
-    final group = phrase == null ? _relatedWords[word] : _relatedPhrases[phrase];
+    final group = phrase == null ? _groupOf(word) : _relatedPhrases[phrase];
     final alternatives = {typed.match: typed};
     for (final alias in group ?? const <_RelatedTerm>[]) {
       if (alias.words.length == 1 && typed.prefix && alias.words.single.startsWith(word)) continue;
@@ -525,10 +549,17 @@ class _QueryTerm {
       // Some index tokens (for example those with newer emoji) have no corresponding word to mark.
       if (_words.matchAsPrefix(candidate)?.end != candidate.length) continue;
       final other = candidate.runes.toList();
-      // A word in more than half the blessings is not offered for a short word one letter off it
-      // ("peace" is not "place", "heart" not "hear"); two letters swapped, or a word of 7 letters
-      // or more, is still mended ("prieshtood", "blesing"), even in a store of one blessing.
-      if (entry.documents * 2 > blessingCount && codes.length < 7 && !_swapped(codes, other)) continue;
+      // A word in more than half the blessings is offered only where the typed word cannot be
+      // another real word one letter off it ("peace" is not "place", "sealing" not "healing",
+      // "fathers" not "father"): two letters swapped ("prieshtood"), a letter missing or added in
+      // a word of 8 letters or more ("priestood", "authorty"), or any one edit from 9 letters
+      // ("melchisedek"). So a store of one blessing still mends these.
+      if (entry.documents * 2 > blessingCount &&
+          !_swapped(codes, other) &&
+          !(codes.length >= 8 && other.length != codes.length) &&
+          codes.length < 9) {
+        continue;
+      }
       if (_oneEdit(codes, other) || (limit == 2 && _withinTwoEdits(codes, other))) {
         alternatives.add(candidate);
       }
