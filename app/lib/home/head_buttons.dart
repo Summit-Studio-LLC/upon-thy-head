@@ -5,11 +5,10 @@ import '../strings.dart';
 import '../theme.dart';
 import '../widgets/icons.dart';
 
-/// The top right of home: "more" (the settings) and, once there is a blessing, the toggle between
-/// the sky and the list, side by side in one group of liquid glass (package:liquid_glass_widgets),
-/// with the app's own glyphs. Neither opens a menu: "more" opens the settings page.
+/// The top right of home: settings, the list toggle and search in one group of liquid glass,
+/// with the app's own glyphs.
 class HeadButtons extends StatelessWidget {
-  const HeadButtons({super.key, required this.palette, required this.onMore, required this.list, required this.onList});
+  const HeadButtons({super.key, required this.palette, required this.onMore, required this.list, required this.onList, this.onSearch});
 
   final Palette palette;
   final VoidCallback onMore;
@@ -17,6 +16,9 @@ class HeadButtons extends StatelessWidget {
   /// Whether the list is showing; null when there is no list to show (no toggle then).
   final bool? list;
   final VoidCallback onList;
+
+  /// Search is available from the sky.
+  final VoidCallback? onSearch;
 
   @override
   Widget build(BuildContext context) {
@@ -36,6 +38,8 @@ class HeadButtons extends StatelessWidget {
             label: list! ? Strings.showAsSky : Strings.showAsList,
             onTap: onList,
           ),
+        if (onSearch != null)
+          GlassButtonGroupItem(icon: glyph(const Key('search'), Glyph.search), label: Strings.searchBlessings, onTap: onSearch!),
       ],
     );
   }

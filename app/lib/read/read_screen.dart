@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 
 import '../data/blessing.dart';
 import '../share/links.dart';
@@ -36,7 +37,11 @@ class ReadLayer extends StatefulWidget {
     this.onSent,
     this.onYourLinks,
     this.liveLinks,
+    this.matchParagraph,
   });
+
+  /// When opened from a match in the written words, its paragraph in [Blessing.paragraphs].
+  final int? matchParagraph;
 
   final Palette palette;
   final Blessing? blessing;
@@ -84,6 +89,7 @@ class ReadLayer extends StatefulWidget {
 
 class ReadLayerState extends State<ReadLayer> with SingleTickerProviderStateMixin {
   final ScrollController _scroll = ScrollController();
+  final GlobalKey _matchKey = GlobalKey();
   bool _scrolled = false, _deleting = false, _sharing = false, _sentSheet = false;
 
   // The pull down to go home (the owner's ask, 2026-11-18: "it needs to be intentional"). The page
@@ -124,18 +130,36 @@ class ReadLayerState extends State<ReadLayer> with SingleTickerProviderStateMixi
       _moving?.cancel();
       _moving = Timer(ReadLayer.pullRest, () => _moving = null);
     });
+    if (widget.on) _revealMatch();
+  }
+
+  void _revealMatch() {
+    final match = widget.matchParagraph;
+    if (match == null) return;
+    final id = widget.blessing?.id;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.on || widget.blessing?.id != id || widget.matchParagraph != match || !_scroll.hasClients) return;
+      final target = _matchKey.currentContext?.findRenderObject();
+      if (target == null) return;
+      final offset = RenderAbstractViewport.of(target).getOffsetToReveal(target, 0).offset;
+      // Leave the paragraph below the fixed back button and its scrim.
+      final header = 104 + math.max(0.0, MediaQuery.viewPaddingOf(context).top - 62);
+      final position = _scroll.position;
+      position.jumpTo((offset - header).clamp(position.minScrollExtent, position.maxScrollExtent));
+    });
   }
 
   @override
   void didUpdateWidget(ReadLayer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.on && (!oldWidget.on || oldWidget.blessing?.id != widget.blessing?.id)) {
-      // every visit starts at the top of the page
+      // Every visit starts at the top unless opened from a match in the words.
       if (_scroll.hasClients) _scroll.jumpTo(0);
       _scrolled = false;
       _deleting = _sharing = _sentSheet = false;
       _gone = false;
       _pull.value = 0;
+      _revealMatch();
     }
     if (!widget.on && oldWidget.on) {
       _deleting = _sharing = _sentSheet = false;
@@ -571,7 +595,7 @@ class ReadLayerState extends State<ReadLayer> with SingleTickerProviderStateMixi
             for (var i = 0; i < words.length; i++)
               Padding(
                 padding: EdgeInsets.only(top: i == 0 ? 0 : 15),
-                child: Text(words[i], style: wordStyle),
+                child: Text(words[i], key: widget.on && i == widget.matchParagraph ? _matchKey : null, style: wordStyle),
               ),
           const SizedBox(height: 40),
           Container(height: 1, color: p.ink.withValues(alpha: .10)),

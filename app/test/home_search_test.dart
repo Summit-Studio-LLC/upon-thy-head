@@ -1,0 +1,209 @@
+import 'package:flutter/cupertino.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:upon_thy_head/data/blessing.dart';
+import 'package:upon_thy_head/home/home_screen.dart';
+import 'package:upon_thy_head/lock/lock.dart';
+import 'package:upon_thy_head/people/person.dart';
+import 'package:upon_thy_head/sky/astro.dart';
+import 'package:upon_thy_head/strings.dart';
+
+import 'home_harness.dart';
+import 'support/semantics.dart';
+
+const _ownTitle = 'Morning record';
+const _otherTitle = 'Winter record';
+const _familyTitle = 'Record for Emma';
+const _passingTitle = 'Record for a friend';
+const _firstMatch = 'Carry a lantern wherever you go.';
+const _deepMatch = 'The lantern guides you back.';
+const _familyMatch = 'Follow the compass toward home.';
+const _passingMatch = 'The horizon stretches ahead.';
+
+const _field = Key('search-field');
+final _panel = find.byKey(const Key('search-panel'));
+
+Future<void> seedSearchBlessings(Home h) async {
+  final filler = List.filled(120, 'There is time to rest and find peace.').join(' ');
+  Blessing blessing(
+    String id,
+    String title,
+    String words,
+    int day, {
+    String personId = '',
+    String recipient = '',
+    Ownership ownership = Ownership.forMe,
+    bool draft = false,
+  }) => Blessing(
+    id: id,
+    title: title,
+    from: '',
+    utc: DateTime.utc(2025, 6, day),
+    utcOffset: Duration.zero,
+    place: const Place(40, -111),
+    rawText: words,
+    personId: personId,
+    recipient: recipient,
+    ownership: ownership,
+    draft: draft,
+  );
+
+  await h.store.addPerson(Person(id: 'emma', name: 'Emma'));
+  await h.store.create(blessing('multi', _ownTitle, '$_firstMatch\n\n$filler\n\n$_deepMatch', 1));
+  await h.store.create(blessing('single', _otherTitle, 'The lantern stayed lit.', 2));
+  await h.store.create(blessing('family', _familyTitle, '$filler\n\n$_familyMatch', 3, personId: 'emma', draft: true));
+  await h.store.create(
+    blessing('passing', _passingTitle, _passingMatch, 4, recipient: 'Alma', ownership: Ownership.passingOn),
+  );
+}
+
+Future<void> _search(WidgetTester t, String query) async {
+  await tap(t, 'search');
+  expect(t.widget<CupertinoTextField>(find.byKey(_field)).focusNode!.hasFocus, isTrue);
+  await t.enterText(find.byKey(_field), query);
+  await settle(t);
+}
+
+Finder _snippet(String words) => find.descendant(of: _panel, matching: find.text(words, findRichText: true));
+
+double _scrollOffset(WidgetTester t) => t
+    .state<ScrollableState>(
+      find.descendant(of: find.byKey(const Key('read-scroll')), matching: find.byType(Scrollable)),
+    )
+    .position
+    .pixels;
+
+void _onReadPage(WidgetTester t, String title, {String? paragraph}) {
+  final readTitle = find.byKey(const Key('read-title'));
+  expect(t.widget<Text>(readTitle).data, title);
+  if (paragraph == null) {
+    expect(_scrollOffset(t), 0);
+    expect(readTitle.hitTestable(), findsOneWidget);
+  } else {
+    expect(_scrollOffset(t), greaterThan(0));
+    final match = find.descendant(of: find.byKey(const Key('read-scroll')), matching: find.text(paragraph));
+    expect(match.hitTestable(), findsOneWidget);
+    expect(t.getTopLeft(match).dy, greaterThan(104));
+  }
+  expect(_panel, findsNothing);
+}
+
+void main() {
+  testWidgets('search is available from an empty sky', (t) async {
+    final h = homeFolder(t);
+    await pumpHome(t, h);
+    await tap(t, 'search');
+    expect(find.text(Strings.searchEmpty), findsOneWidget);
+    await t.enterText(find.byKey(_field), 'lantern');
+    await settle(t);
+    expect(find.text(Strings.searchNoMatches), findsOneWidget);
+  });
+
+  testWidgets('groups SQLite matches and opens words or the top on the correct ring', (t) async {
+    final h = homeFolder(t);
+    await t.runAsync(() => seedSearchBlessings(h));
+    await pumpHome(t, h);
+    await _search(t, 'lantern');
+    expect(find.descendant(of: _panel, matching: find.text(_ownTitle)), findsOneWidget);
+    expect(find.descendant(of: _panel, matching: find.text(_otherTitle)), findsOneWidget);
+    expect(_snippet(_firstMatch), findsOneWidget);
+    expect(_snippet(_deepMatch), findsOneWidget);
+    await tap(t, 'search-toggle-multi');
+    expect(_snippet(_firstMatch), findsNothing);
+    expect(_snippet(_deepMatch), findsNothing);
+    expect(find.byKey(const Key('search-group-multi')), findsOneWidget);
+    await tap(t, 'search-toggle-multi');
+    await t.tap(_snippet(_deepMatch));
+    await settle(t);
+    _onReadPage(t, _ownTitle, paragraph: _deepMatch);
+    await tap(t, 'read-back');
+    expect(_panel, findsNothing);
+
+    await _search(t, 'lantern');
+    await tap(t, 'search-group-multi');
+    _onReadPage(t, _ownTitle);
+    await tap(t, 'read-back');
+
+    await _search(t, 'compass');
+    expect(
+      find.descendant(of: _panel, matching: find.textContaining('Emma · ${Strings.notReviewedNote}')),
+      findsOneWidget,
+    );
+    await t.tap(_snippet(_familyMatch));
+    await settle(t);
+    _onReadPage(t, _familyTitle, paragraph: _familyMatch);
+    await tap(t, 'read-back');
+    expect(find.text(Strings.forPerson('Emma')), findsOneWidget);
+
+    await _search(t, 'compass');
+    await tap(t, 'search-group-family');
+    _onReadPage(t, _familyTitle);
+    await tap(t, 'read-back');
+    expect(find.text(Strings.forPerson('Emma')), findsOneWidget);
+  });
+
+  testWidgets('passed-along matches open from the sky and delete back to it', (t) async {
+    final h = homeFolder(t);
+    await t.runAsync(() => seedSearchBlessings(h));
+    await pumpHome(t, h);
+    await _search(t, 'horizon');
+    expect(
+      find.descendant(of: _panel, matching: find.textContaining('${Strings.forName('Alma')} · ${Strings.toPassAlong}')),
+      findsOneWidget,
+    );
+    await tap(t, 'search-group-passing');
+    _onReadPage(t, _passingTitle);
+    await tap(t, 'read-back');
+    expect(find.byKey(const Key('head-buttons')).hitTestable(), findsOneWidget);
+
+    await _search(t, 'horizon');
+    await tap(t, 'search-group-passing');
+    await t.ensureVisible(find.byKey(const Key('read-delete')));
+    await settle(t);
+    await tap(t, 'read-delete');
+    await tap(t, 'delete-confirm');
+    expect(await t.runAsync(() => h.store.get('passing')), isNull);
+    expect(find.byKey(const Key('head-buttons')).hitTestable(), findsOneWidget);
+    expect(find.byKey(_field), findsNothing);
+  });
+
+  testWidgets('Back dismisses search and a lock clears results from widgets and semantics', (t) async {
+    final h = homeFolder(t);
+    await t.runAsync(() => seedSearchBlessings(h));
+    await pumpHome(t, h);
+    final home = t.widget<HomeScreen>(find.byType(HomeScreen));
+    final lock = home.lock!;
+    (lock.api as NoLockApi).methodIs = LockMethod.faceId;
+    await lock.recheck();
+    final dynamic state = t.state(find.byType(HomeScreen));
+    await _search(t, 'lantern');
+    expect(state.debugSystemBack(), isTrue);
+    await settle(t);
+    expect(_panel, findsNothing);
+    expect(state.debugSystemBack(), isFalse);
+
+    await _search(t, 'lantern');
+    expect(_snippet(_deepMatch), findsOneWidget);
+    expect(nodeLabelled(t, _deepMatch).getSemanticsData().label, _deepMatch);
+    lock.lock();
+    await settle(t);
+    expect(lock.locked, isTrue);
+    expect(find.byKey(_field, skipOffstage: false), findsNothing);
+    final accessible = semanticsNodes(t)
+        .map((n) {
+          final data = n.getSemanticsData();
+          return '${data.label}\n${data.value}\n${data.hint}';
+        })
+        .join('\n');
+    for (final private in [_ownTitle, _otherTitle, _familyTitle, _passingTitle, _firstMatch, _deepMatch, 'lantern']) {
+      expect(find.textContaining(private, findRichText: true, skipOffstage: false), findsNothing);
+      expect(accessible, isNot(contains(private)));
+    }
+
+    expect(await lock.unlock(), isTrue);
+    await settle(t);
+    expect(_panel, findsNothing);
+    await tap(t, 'search');
+    expect(t.widget<CupertinoTextField>(find.byKey(_field)).controller!.text, isEmpty);
+    expect(_snippet(_deepMatch), findsNothing);
+  });
+}

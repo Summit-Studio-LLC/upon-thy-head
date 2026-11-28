@@ -30,6 +30,8 @@ import '../people/sky_switch.dart';
 import '../place/where.dart';
 import '../polish/changes_screen.dart';
 import '../read/read_screen.dart';
+import '../search/search.dart';
+import '../search/search_panel.dart';
 import '../record/after_screen.dart';
 import '../record/record_screen.dart';
 import '../record/recovered_sheet.dart';
@@ -178,6 +180,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// The sky's menu is being opened or is open (it goes at once if the app locks: the capsule and
   /// the glass menu it morphs into leave the tree with the head).
   bool _skyMenuOpen = false;
+  Object? _searchSession;
+  late final BlessingSearch? _search = _store is SqliteBlessingStore ? BlessingSearch(_store as SqliteBlessingStore) : null;
   // the capsule's menu, so Android's back closes it rather than leaving the app
   final _skyMenu = GlassMenuController();
 
@@ -231,6 +235,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// where its reading page was opened from.
   Blessing? _aside;
   Stage _readFrom = Stage.home;
+  int? _readParagraph;
 
   /// Where "Your links" was opened from (Settings, or the link-made sheet on a reading page).
   Stage _linksFrom = Stage.settings;
@@ -444,6 +449,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // the sky's menu, with its names and counts, goes at once: the locked head has no capsule, and
     // the menu goes with it
     _skyMenuOpen = false;
+    // Removing the panel clears its query and invalidates any answer still on its way.
+    _searchSession = null;
+    _readParagraph = null;
     _personKey.currentState?.closeSheet();
     // the system share sheet goes too, with anything made for it
     unawaited(_share.dismiss());
@@ -1607,6 +1615,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (_stage != Stage.passing) return;
     _aside = b;
     _readFrom = Stage.passing;
+    _readParagraph = null;
     _engine.setView(SkyView.settings);
     setState(() => _stage = Stage.read);
   }
@@ -1721,6 +1730,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       !_receiving &&
       !_arrivalBusy &&
       !_recoveredSheet &&
+      _searchSession == null &&
       !_session.live &&
       _onboard == Onboard.none &&
       (_stage == Stage.home || (_stage == Stage.read && _aside == null) || _stage == Stage.settings || _stage == Stage.passing || _stage == Stage.links);
@@ -1787,6 +1797,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _lock.ready &&
         (_locked || (!_receiving && !_recoveredSheet)) &&
         !_arrivalBusy &&
+        _searchSession == null &&
         _onboard == Onboard.none &&
         _afterUnlock == null;
   }
@@ -1906,12 +1917,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // on whichever ring it is (a new one is the person's own)
     final b = (await _store.get(id));
     if (!mounted || _locked || b == null || b.ownership != Ownership.forMe) return;
-    _setRing(b.personId);
-    final list = _family.on(_ring);
-    final i = list.indexWhere((b) => b.id == id);
+    _readOnRing(b);
+  }
+
+  void _readOnRing(Blessing b, {int? paragraph}) {
+    final ring = _family.known(b.personId);
+    final list = _family.on(ring);
+    final i = list.indexWhere((entry) => entry.id == b.id);
     if (i < 0) return;
+    _setRing(ring);
     _aside = null;
     _readFrom = Stage.home;
+    _readParagraph = paragraph;
     _setBlessings(list, focus: i);
     _engine.setView(SkyView.read);
     _engine.lookAt(i);
@@ -2541,6 +2558,40 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     setState(() => _editing = _family.person(p.id) ?? handed);
   }
 
+  // ---- search on the sky ----
+
+  void _openSearch() {
+    if (_locked || _stage != Stage.home || _list || _skyMenuOpen || _recoveredSheet || _receiving) return;
+    setState(() => _searchSession = Object());
+  }
+
+  void _closeSearch() => setState(() => _searchSession = null);
+
+  Future<void> _openSearchResult(Blessing result, int? paragraph) async {
+    final session = _searchSession;
+    if (session == null || _locked || _stage != Stage.home) return;
+    final Blessing? b;
+    try {
+      b = await _store.get(result.id);
+    } catch (_) {
+      return;
+    }
+    if (!mounted || session != _searchSession || b == null) return;
+    final onRing = b.ownership == Ownership.forMe && b.placed;
+    if (onRing) await _reloadFamily(live: b);
+    // A lock or dismissal during the read must not open a page later.
+    if (!mounted || _locked || session != _searchSession || _stage != Stage.home) return;
+    _closeSearch();
+    if (onRing) return _readOnRing(b, paragraph: paragraph);
+    // Passed-along blessings and undated drafts have no light to focus.
+    if (b.ownership == Ownership.forMe) _setRing(b.personId);
+    _aside = b;
+    _readFrom = Stage.home;
+    _readParagraph = paragraph;
+    _engine.setView(SkyView.settings);
+    setState(() => _stage = Stage.read);
+  }
+
   // ---- reading ----
 
   /// Read the blessing in focus: the page rises and the sky frames its light alone.
@@ -2548,6 +2599,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (_blessings.isEmpty || (_stage != Stage.home)) return;
     _aside = null;
     _readFrom = Stage.home;
+    _readParagraph = null;
     _engine.setView(SkyView.read);
     _engine.lookAt(_engine.focus);
     setState(() {
@@ -2571,7 +2623,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (_locked) return true;
     if (_onboard == Onboard.practice) return false;
     if (_onboard != Onboard.none) return true;
-    return _stage == Stage.home && !_list && !_recoveredSheet && !_receiving && !_skyMenuOpen;
+    return _stage == Stage.home && !_list && !_recoveredSheet && !_receiving && !_skyMenuOpen && _searchSession == null;
   }
 
   /// Back on Android: closes a sheet; otherwise goes back as the page's chevron does. It never ends
@@ -2587,6 +2639,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (_onboard != Onboard.none) return;
     switch (_stage) {
       case Stage.home:
+        if (_searchSession != null) return _closeSearch();
         // a shared blessing is declined only by its own button (question 49)
         if (_receiving) return;
         if (_skyMenuOpen) return _skyMenu.close();
@@ -2629,6 +2682,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   void _closeRead() {
+    _readParagraph = null;
     if (_aside != null && _readFrom == Stage.passing) {
       _aside = null;
       unawaited(_reloadPassing());
@@ -2835,6 +2889,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     key: _readKey,
                     palette: p,
                   blessing: reading,
+                  matchParagraph: _readParagraph,
                   placement: placement,
                   on: _stage == Stage.read,
                   onBack: _closeRead,
@@ -3128,6 +3183,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               bottom: 120,
               child: ReceiveNotice(palette: p, on: _noticeOn && !_locked, text: _noticeText),
             ),
+            if (!_locked && _stage == Stage.home && _searchSession != null)
+              Positioned.fill(
+                child: SearchPanel(
+                  palette: p,
+                  search: _search!.search,
+                  onOpen: _openSearchResult,
+                  onClose: _closeSearch,
+                ),
+              ),
             if (widget.showStats)
               Positioned(
                 right: 12,
@@ -3203,12 +3267,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ],
           ),
         ),
-        // settings ("more") and the list toggle beside it, in one group of liquid glass
+        // settings, list and search in one group of liquid glass
         Transform.translate(
           offset: const Offset(0, -3),
           child: HeadButtons(
             palette: p,
             onMore: _openSettings,
+            onSearch: !_list && _search != null ? _openSearch : null,
             list: _blessings.isNotEmpty || _list ? _list : null,
             onList: () => setState(() => _list = !_list),
           ),

@@ -45,6 +45,8 @@ import 'package:upon_thy_head/widgets/over_sky_page.dart';
 import 'package:upon_thy_head/widgets/sheet.dart';
 
 import 'first_run_test.dart' show FakeAsker;
+import 'home_harness.dart' as home;
+import 'home_search_test.dart' show seedSearchBlessings;
 import 'lock_place_test.dart' show FakeLocator;
 import 'support/semantics.dart';
 
@@ -205,6 +207,47 @@ void main() {
         expect(picked, [3, 1]);
         expect(unpressable(t), isEmpty);
         handle.dispose();
+      });
+
+      testWidgets('search: enter words, collapse, open, clear and dismiss through semantics', (t) async {
+        final h = home.homeFolder(t);
+        await t.runAsync(() => seedSearchBlessings(h));
+        await home.pumpHome(t, h);
+
+        Future<void> enterQuery() async {
+          final field = semanticsNodes(t).singleWhere((n) => n.getSemanticsData().flagsCollection.isTextField);
+          expect(field.getSemanticsData().hasAction(SemanticsAction.setText), isTrue);
+          t.binding.renderViews.first.owner!.semanticsOwner!.performAction(field.id, SemanticsAction.setText, 'lantern');
+          await home.settle(t);
+        }
+
+        await activate(t, Strings.searchBlessings);
+        await home.settle(t);
+        expect(pressable(t), isNot(contains(Strings.more)));
+        await enterQuery();
+        expect(unpressable(t), isEmpty);
+        await activate(t, Strings.searchToggle(2, expanded: true));
+        expect(pressable(t), isNot(contains('The lantern guides you back.')));
+        await activate(t, Strings.searchToggle(2, expanded: false));
+        await activate(t, 'The lantern guides you back.');
+        await home.settle(t);
+        expect(t.widget<Text>(find.byKey(const Key('read-title'))).data, 'Morning record');
+        await activate(t, Strings.back);
+        await home.settle(t);
+
+        await activate(t, Strings.searchBlessings);
+        await home.settle(t);
+        await enterQuery();
+        await activate(t, Strings.clearSearch);
+        expect(pressable(t), isNot(contains(Strings.clearSearch)));
+        await activate(t, Strings.close);
+        await home.settle(t);
+        expect(find.byKey(const Key('search-panel')), findsNothing);
+
+        await activate(t, Strings.searchBlessings);
+        await home.settle(t);
+        await activate(t, Strings.searchBlessings, action: SemanticsAction.dismiss);
+        expect(find.byKey(const Key('search-panel')), findsNothing);
       });
 
       testWidgets('the list: each row opens its blessing', (t) async {
