@@ -590,6 +590,105 @@ Kept so nothing said in conversation is lost. Newest decisions first. Dates are 
 - **The rosette** (a slowly turning ring of twelve circles) as an alternate recording animation. Still in the web prototype behind `#rec=rose`.
 - **Sharper Milky Way when zoomed in.** The app uses a half-size image to save memory; a larger or tiled image would hold detail at full zoom.
 
+## Research: search by meaning, with nothing extra to download (2026-11-27, no code)
+
+The question: could search by meaning ("the one about my mission", "comfort when I was sick", "health" finding "salud", "sanidad" finding "healing") work with what each phone already has? Noah's rule is "Nothing extra to download". And would it add enough over Stage 1, the keyword and fuzzy search in `lib/search/search.dart`?
+
+**Answer: what the phones already have is not good enough.** Apple's own models do worse than keyword search, and Android has nothing usable. Meaning search is worth building only with one model shipped inside the app on both platforms. The person downloads nothing extra, but every install grows by about 70–210 MB.
+
+How it was measured (on this Mac, an M3 Max; no phone, simulator or emulator):
+- **Corpus:** 16 fictional blessings, 9 English and 7 Spanish, 60–318 words each, with made-up names. Two of them are patriarchal blessings. They are shorter than real patriarchal blessings.
+- **Queries, two sets.** Expected blessings were marked by hand.
+  - 30 written by the lane lead: paraphrases, topics, cross-language, names, misspellings.
+  - 24 "held-out" ones written by a separate model that saw only the corpus, never the synonym list or any results.
+- **Method:** each paragraph is embedded, and a blessing scores as its best paragraph (cosine).
+- Scripts, corpus and raw results are in the lane's scratchpad (`…/85fa6309…/scratchpad/meaning/`), not the repo.
+- **Keyword baseline:** FTS5 with `unicode61 remove_diacritics 2`, bm25, prefix match, words joined by OR, and a small stop list.
+  - "Fuzzy" also tries vocabulary words within edit distance 2.
+  - It searches paragraphs only. Stage 1 also searches titles, names and tags, so it will do better on names than this baseline.
+
+Hits at 1 and 3 (the right blessing first, or in the top three). "Index" is the time to embed the whole corpus (70 paragraphs, 2,142 words) on one core of this Mac, and "query" is per search.
+
+| Option | Mine @1 | Mine @3 | Held-out @1 | Held-out @3 | Cross-language @3 | Size in the app | Index / query |
+|---|---|---|---|---|---|---|---|
+| FTS5, every word (AND) | 11/30 | 11/30 | 6/24 | 6/24 | 2/18 | 0 | instant |
+| FTS5 + fuzzy (about Stage 1) | 19/30 | 19/30 | 10/24 | 15/24 | 4/18 | 0 | instant / 2 ms |
+| FTS5 + fuzzy + bilingual topic list (37 word groups, no model) | 22/30 | 28/30 | 13/24 | 20/24 | 15/18 | ~5 KB | instant / 2 ms |
+| iPhone: `NLEmbedding.sentenceEmbedding`, query's own language only | 13/30 | 19/30 | 6/24 | 11/24 | 3/18 | 0 (the OS's) | 0.9 s / 4 ms |
+| iPhone: `NLEmbedding.sentenceEmbedding`, both languages | 9/30 | 18/30 | 6/24 | 11/24 | 8/18 | 0 (the OS's) | 0.9 s / 5 ms |
+| iPhone: `NLContextualEmbedding`, mean of token vectors | 10/30 | 13/30 | 3/24 | 5/24 | 3/18 | 0 (an OS download, below) | 0.9 s / 9 ms |
+| Bundled: blink-multilingual-64M-int8 (static, no ML runtime) | 20/30 | 28/30 | 16/24 | 19/24 | 13/18 | ~71 MB | 0.01 s / <1 ms |
+| Bundled: multilingual-e5-small int8 | 21/30 | 27/30 | 16/24 | 18/24 | 11/18 | ~130 MB + runtime | 0.7 s / 3 ms |
+| Bundled: paraphrase-multilingual-MiniLM-L12-v2 int8 | 25/30 | 27/30 | 17/24 | 20/24 | 16/18 | ~135 MB + runtime | 0.7 s / 2 ms |
+| **MiniLM, rare keyword hits first** (below) | **26/30** | **30/30** | **18/24** | **21/24** | **17/18** | ~135 MB + runtime | 0.7 s / 4 ms |
+| Bundled: EmbeddingGemma-300m q4 | 26/30 | 29/30 | 22/24 | 23/24 | 16/18 | ~215 MB + runtime | 3.2 s / 17 ms |
+| **Bundled: EmbeddingGemma 2 q4** | **26/30** | **29/30** | **23/24** | **24/24** | **17/18** | ~180–205 MB + runtime | 10.6 s / 64 ms |
+
+### iPhone: what Apple's NaturalLanguage gives
+
+- **`NLEmbedding.sentenceEmbedding(for:)`:**
+  - **Availability:** iOS 14 and later, so fine for the app's iOS 17.
+  - **Languages:** one model per language, and they do not share a space. English vectors have 512 numbers and Spanish 640, so an English search cannot be compared with a Spanish blessing at all. Cross-language search is impossible by construction.
+  - **Download:** on this Mac it returned models for English, Spanish, French and German. Italian, Portuguese and Chinese returned none. The sentence models sit in OS-managed language packs (`/System/Library/AssetsV2/com_apple_MobileAsset_LinguisticData`, downloaded by the system), so whether a given iPhone has the Spanish one depends on what Apple has installed. *Not checked on a phone.*
+  - **Quality:** even in one language it is weak. It finds 5 of 8 held-out paraphrases in the top three, where keyword fuzzy finds 5.
+- **`NLContextualEmbedding`:**
+  - **Availability:** iOS 17 and later.
+  - **Languages:** one model for all Latin-script languages (20 of them, English and Spanish included), so the two do share a space.
+  - **Download:** it needs `requestAssets`. On this Mac the Latin-script pack is a 111 MB system download (`mul_Latn`, an mBERT model), already present here. The Cyrillic and Chinese packs report no assets. On a phone without it, that is an extra download by Apple, which breaks Noah's rule. Whether new iPhones already have it was *not checked*.
+  - **Quality:** it gives one vector per word piece, meant for training your own models, not for similarity. Averaged, they barely rank by meaning (5 of 24 held-out in the top three, 0 of 6 cross-language). Subtracting the corpus average helped only a little (8 of 24).
+
+### Android: what exists with nothing downloaded
+
+- **System API:** ML Kit's GenAI Embeddings API (`genai-embedding:1.0.0-alpha1`, EmbeddingGemma 2 through AICore). It fails both rules:
+  - AICore downloads the model on first use.
+  - It needs Android 14 or later and is open only to devices enrolled in the AICore Developer Preview (Pixel 9–11, Galaxy S25/S26).
+  - ML Kit sends usage metrics to Google, including per-install identifiers, with no documented way to turn that off.
+- **ML Kit** has no other text embedding API.
+- **MediaPipe Text Embedder** offers:
+  - Universal Sentence Encoder: 6 MB, English only.
+  - EmbeddingGemma-300m: 184 MB.
+  - Telemetry: MediaPipe's public source uses a do-nothing stats logger. Whether the published library matches that source is *unconfirmed*.
+- **Bundled in the APK:** this is the only route that meets both rules. Candidates and sizes are in the table above.
+  - EmbeddingGemma 2 also comes as a 165 MB LiteRT-LM file, but no Android library for LiteRT-LM was found.
+  - ONNX Runtime's documentation says its telemetry exists only in Windows builds. That was seen as a search snippet; the page itself would not load.
+  - ONNX Runtime adds about 16 MB on arm64, or about 4 MB as a minimal custom build (from version 1.18's documentation).
+  - The app has the `INTERNET` permission for the link service, so the manifest cannot be the guarantee here. The library itself must not phone home. Checking that on a device is still to do.
+- **Measured on this Mac, Android path:** the same ONNX files the APK would carry, run with ONNX Runtime 1.32 on the CPU. ONNX Runtime also ships for iOS, so one model and one engine would give the same order on both phones, apart from rounding. *Not run on any phone.*
+
+### What the numbers say
+
+- **Meaning search earns its place on the searches keyword search cannot do.**
+  - **Situations told in the person's own words:** "cuando me quedé sin chamba", "blessing after grandpa's crash". Held-out paraphrases at @1: keyword 0/8, MiniLM 4/8, EmbeddingGemma 2 8/8.
+  - **Cross-language:** keyword 4 of 18 in the top three, a bundled model 16–17 of 18.
+- **The bilingual topic list costs almost nothing and gets much of the cross-language gain (15/18 in the top three).** But it seldom puts the right blessing first (held-out paraphrase @1: 1 of 8). Being written by hand, it also misses any word nobody thought of ("chamba", "crash").
+- **Fusing the two lists by rank made things worse** (RRF, the "rrf" row in the raw results: 14/24 held-out @1). Common words in a keyword hit outvote the meaning order.
+- **What worked was a plain rule:** if keyword search finds only one or two blessings, they come first, then the meaning order. That catches names and misspellings the models fumble ("Brandvol", "Manasseh"/"Manasés"). It was decided before the held-out set existed and not tuned. It needs only `mergeRanked` in `lib/search/search.dart` to put a short keyword list first.
+- **A model always returns something**, so the screen must read as "closest", not "found". A cut-off score was *not measured*.
+- **Time on a real shelf** (*estimated*): 200 blessings of about 600 words is 120,000 words. On one core of this Mac, the first indexing takes about 35 s with MiniLM, 3 min with EmbeddingGemma-300m and 10 min with EmbeddingGemma 2. Four cores cut that by roughly 2–3.5×. A phone core is perhaps 2–4× slower again (*inferred*). It is a one-time job in the background, and then a few seconds for each new blessing. Stored vectors are about 4–8 MB.
+
+### Recommendation (inferred from this corpus, not proven on phones)
+
+- **Build meaning search as Stage 2**, a second source behind Stage 1's `SearchSource`, with keyword's short list first.
+- **One bundled model on both platforms, not Apple's.**
+  - **Model:** EmbeddingGemma 2 (Apache-2.0) gave the best results: 23/24 held-out first, 17/18 cross-language. Ship it in int4 with its 4.7 MB SentencePiece tokenizer rather than the 32 MB JSON one, about 180 MB in all.
+  - **Lighter alternative:** if that install size is too much, MiniLM with the keyword-first rule gives most of the gain at about 135 MB and is about 15× faster to index. blink at about 71 MB needs no ML runtime but is weaker on cross-language.
+  - **Runtime:** ONNX Runtime on both platforms, so results match. One more option, *not measured*: the app already carries whisper.cpp on Android, and llama.cpp from the same family runs embedding models, which might make a smaller engine.
+- **Before building:**
+  - Measure indexing time and memory on a real mid-range Android phone and an older iPhone.
+  - Rerun this test on a real shelf of a few hundred longer blessings. More blessings means more near misses, so the hit rates above will drop.
+  - Check that the runtime makes no network call.
+
+**Needs Noah:**
+- **Install size.** "Nothing extra to download" means the model ships inside the app, so every install grows by about 180 MB (EmbeddingGemma 2), 135 MB (MiniLM) or 71 MB (blink), whether or not the person ever searches. The other choice is to add no model and give Stage 1 the small bilingual topic list (0 MB), which gets much of the cross-language gain but little of the paraphrase gain.
+- **Downloaded later?** Should the model be offered as an optional download, like the Android speech model? That would break the rule as he set it.
+
+Sources:
+- Apple: [NLEmbedding](https://developer.apple.com/documentation/naturallanguage/nlembedding), [NLContextualEmbedding](https://developer.apple.com/documentation/naturallanguage/nlcontextualembedding). Language lists, sizes and the asset location were measured on this Mac (macOS 15.7).
+- Android system: https://developers.google.com/ml-kit/genai/embedding/android ; https://developers.google.com/ml-kit/genai/aicore-dev-preview ; https://developers.google.com/ml-kit/android-data-disclosure ; https://developers.google.com/ml-kit/terms
+- MediaPipe: https://developers.google.com/edge/mediapipe/solutions/text/text_embedder ; `mediapipe/tasks/java/com/google/mediapipe/tasks/core/logging/TasksStatsDummyLogger.java` in https://github.com/google-ai-edge/mediapipe
+- ONNX Runtime: https://onnxruntime.ai/docs/tutorials/mobile/ ; https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.32.0/ ; telemetry note in `docs/Privacy.md` of https://github.com/microsoft/onnxruntime (seen as a snippet)
+- Models: https://huggingface.co/google/embeddinggemma-2 and https://huggingface.co/onnx-community/embeddinggemma-2-ONNX ; https://huggingface.co/onnx-community/embeddinggemma-300m-ONNX (Gemma Terms) ; https://huggingface.co/Xenova/paraphrase-multilingual-MiniLM-L12-v2 (Apache-2.0) ; https://huggingface.co/Xenova/multilingual-e5-small (MIT) ; https://huggingface.co/minishlab/blink-multilingual-64M-int8 (MIT) ; https://huggingface.co/litert-community/embeddinggemma-2-text-270m-litert-lm
+
 ## Research: a downloadable speech model (2026-11-15, no code)
 
 Why it matters: Apple's engines write Spanish on the device only once Apple's Spanish dictation asset is installed. A fresh simulator and a Mac without it report Spanish as server-only. A model the app downloads would make Spanish work on any recent phone, whatever Apple has installed. Both options below run OpenAI's Whisper models, which are released with their code under the MIT licence.
