@@ -4,6 +4,52 @@ Kept so nothing said in conversation is lost. Newest decisions first. Dates are 
 
 ## Decisions
 
+### 2026-11-28
+
+- **Search fades in and out, and its small changes fade too (Noah: "It needs to have an animation as well, so that when we click it, the thing fades in. Also, all of the micro-interactions for that search should feel crisp and clean, but not overly jarring.").** Built by a Claude implementation agent from the coordinator's brief (`322f039`, `2469ca6`, `07bcae1`, `905c575`). Nothing was pushed, built for release or submitted.
+  - **Why Noah saw no fade before:** the card had a 220 ms fade, but the dimmed sky behind it appeared at once and the head vanished at once, so the cut hid the fade. The app's own ease-out curve (`easeOut` in `theme.dart`, Cubic .22, 1, .36, 1) also does about two-thirds of its change in the first fifth of the time. Filmed on the iPhone simulator, a 240 ms fade on that curve was over in about 50 ms and read as a cut.
+  - **What a person sees now:**
+    - **Opening:** the dimmed sky and the panel fade in together while the head fades out under them. The panel settles 8 points down and grows from 96% to full size, from about where the search button sits (the left of the three). The field is focused at once, so the keyboard rises with the fade.
+    - **Closing** (Close, a tap on the dimmed sky, Escape, a pull down, Android's Back, a screen reader's dismiss, a result opened) fades it all out a little faster, with the keyboard going down at the same time, and the head fades back in. From the moment it starts to fade, the panel takes no touch and says nothing to a screen reader. The sky and head under it answer instead, so search can be opened again mid-fade. It then comes back as a fresh, empty search, fading in from where the fade had got to.
+    - **The lock** removes search in the very next frame, with no fade, even mid-fade (rule 5). A file arriving and a launcher shortcut also still close it at once, as before.
+    - **Groups** unfold and fold away: the matches beneath fade and the group's height follows. The count pill's ▴ turns to ▾ instead of being swapped. Folded rows are gone for a screen reader at once.
+    - **The clear button** fades in at the first letter and out when cleared. It is gone for a screen reader the moment it starts to go.
+    - **The status and the results** cross-fade ("Type to search", "No matches", "Search is unavailable", the groups). At the first letter, "Type to search" fades but keeps its room until the first answer, so the panel no longer shrinks and then grows. Results still stay until the next answer replaces them, kept in place so a screen reader's place is kept. The panel takes each new height smoothly, growing only downwards at its full width.
+    - **Pressed states:** the result rows (`OpenRow`) and the count pill (`PillBtn`) already had them. Nothing new was needed.
+    - **Reduce Motion:** everything is instant, as before.
+  - **Durations and curves (the agent's choices, nobody ruled on them):**
+    - Opening 260 ms, closing 180 ms, every small change 160 ms (`SearchPanel.opening`, `.closing`, `.quick`).
+    - Fades and the change of height use the standard ease-out, `Curves.easeOut` (0, 0, .58, 1), already used in `polish_light.dart`. The close plays it backwards, so it answers the finger at once and settles.
+    - The arrow's turn keeps the app's sharper `easeOut`.
+    - No bounce or overshoot anywhere. No new colours, components or dependencies. `PillBtn` gained an optional `trailing` widget for the turning arrow.
+  - **Proven:**
+    - **Focused widget tests:** `search_panel_test.dart`, `home_search_test.dart` and `screen_reader_test.dart`, 54 of 54. `flutter analyze` is clean. The coordinator runs the full gate. The new tests check that:
+      - opening animates (card and dimmed sky part-way at 60 ms, equal, then 1) with the field focused at once;
+      - closing animates, then unmounts and calls back;
+      - taps on a fading panel (a match, Close, the sky) do nothing;
+      - a fading panel is out of the semantics tree at once, and the head's buttons are back in it at once;
+      - opening mid-fade gives a fresh, focused, empty search, starting from the fade's opacity;
+      - a match opened fades the panel out over its page;
+      - the lock removes search in the next frame, both while it is open and mid-fade;
+      - Reduce Motion is instant both ways;
+      - the clear button, status, results and folding rows fade, the panel keeps its height at the first letter and keeps its full width as results arrive (this last check failed before `905c575`).
+    - **The older tests changed:** the screen-reader dismiss now checks the panel is gone for a screen reader at once and from the tree after its fade. The toggle test checks the arrow's turn, not a swapped character.
+    - **iPhone simulator** (iPhone 17 Pro, `tool/search_shot.sh` then `tool/search_walkthrough.sh`, on `905c575`, debug build): both passed, including the new check that the lock leaves no panel in the next frame. Screenshots and the film are in `design/sim/search/ios/`, kept out of git.
+    - **Android emulator** (Pixel 3a, API 34, given a screen-lock PIN for the run and cleared after): both passed. Screenshots and the film are in `design/sim/search/android/`.
+    - **The films, frame by frame** (ffmpeg: the brightness of the middle of the screen per frame, and frame strips):
+      - On iPhone, a reopen fades over about 200 ms in 6 steps, and a close over 80–135 ms in 4–7 steps (the rest of the curve's tail is below what the film's brightness can tell).
+      - Folding and unfolding a group takes 160–180 ms in 9–10 steps.
+      - The first results fade in at full width, with no clipping, and the panel grows over 7 frames.
+      - Clearing cross-fades the matches to "Type to search" while the × fades out, then the panel shrinks.
+      - The lock is a single-frame cut.
+      - The walkthrough now closes and reopens search near the start, and locks with search open, so each can be watched.
+  - **Not proven:**
+    - A real phone, or a release build. Every film is a debug build.
+    - The first open after launch drops most of its frames (2 steps in 83 ms on the simulator): it is the first keyboard and the panel's first build in a debug build. Whether a release build on a phone shows the whole fade the first time is unproven.
+    - The Android emulator's screen recorder keeps only a few frames of each fade, so Android's smoothness is judged from the iPhone film.
+    - VoiceOver and TalkBack themselves (the semantics tree only).
+  - **Question for Noah:** do 260 ms in and 180 ms out feel right on your phone? The agent's recommendation is to keep them. Each is one constant in `SearchPanel`.
+
 ### 2026-11-27
 
 - **Search, stage 1: keyword and fuzzy search over the blessings on the phone, from the sky (from the coordinator's brief; Noah's design).** A search glass at the top right of home opens a Spotlight-like field and results panel over the dimmed sky. Results come as the person types, grouped by blessing, each match a short stretch of the exact words with the match marked. Codex workers built the store, the engine, the screen and the word list. The Claude lane lead built the fixes from the reviews. Each piece was reviewed by a provider that did not build it: Claude Opus reviewed Codex's work, Codex reviewed the lead's. Nothing was pushed, built for release or submitted. Meaning-based search is a separate trial (see "Research: search by meaning" below) and is not built here.
