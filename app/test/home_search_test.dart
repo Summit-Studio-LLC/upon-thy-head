@@ -206,4 +206,96 @@ void main() {
     expect(t.widget<CupertinoTextField>(find.byKey(_field)).controller!.text, isEmpty);
     expect(_snippet(_deepMatch), findsNothing);
   });
+
+  testWidgets('an edit to a passed-along draft opened from search is the one kept', (t) async {
+    final h = homeFolder(t);
+    await t.runAsync(() async {
+      await seedSearchBlessings(h);
+      await h.store.create(
+        Blessing(
+          id: 'pdraft',
+          title: 'Old title',
+          from: '',
+          utc: DateTime.utc(2025, 5, 1),
+          utcOffset: Duration.zero,
+          place: const Place(40, -111),
+          rawText: 'Safe in the harbor.',
+          ownership: Ownership.passingOn,
+          recipient: 'Alma',
+          draft: true,
+        ),
+      );
+    });
+    await pumpHome(t, h);
+    await _search(t, 'harbor');
+    await tap(t, 'search-group-pdraft');
+    await tap(t, 'read-review');
+    await t.enterText(find.byKey(const Key('review-title')), 'New title');
+    await settle(t);
+    await tap(t, 'review-done');
+    if (find.byKey(const Key('read-back')).hitTestable().evaluate().isNotEmpty) await tap(t, 'read-back');
+    expect((await t.runAsync(() => h.store.get('pdraft')))!.title, 'New title');
+    // the oldest draft left, reviewed and finished, never writes the old copy back
+    while (find.byKey(const Key('to-review')).hitTestable().evaluate().isNotEmpty) {
+      await tap(t, 'to-review');
+      expect(t.widget<CupertinoTextField>(find.byKey(const Key('review-title'))).controller!.text, isNot('Old title'));
+      await tap(t, 'review-done');
+      if (find.byKey(const Key('read-back')).hitTestable().evaluate().isNotEmpty) await tap(t, 'read-back');
+    }
+    expect((await t.runAsync(() => h.store.get('pdraft')))!.title, 'New title');
+  });
+
+  testWidgets('a match opens one visit at its paragraph; back from Edit starts at the top', (t) async {
+    final h = homeFolder(t);
+    await t.runAsync(() => seedSearchBlessings(h));
+    await pumpHome(t, h);
+    await _search(t, 'lantern');
+    await t.tap(_snippet(_deepMatch));
+    await settle(t);
+    _onReadPage(t, _ownTitle, paragraph: _deepMatch);
+    await tap(t, 'read-edit');
+    await tap(t, 'review-back');
+    expect(find.byKey(const Key('read-title')), findsOneWidget);
+    expect(_scrollOffset(t), 0);
+  });
+
+  testWidgets('search stays in the head in the list, and opens over the sky from it', (t) async {
+    final h = homeFolder(t);
+    await t.runAsync(() => seedSearchBlessings(h));
+    await pumpHome(t, h);
+    final before = t.getCenter(find.byKey(const Key('list')));
+    await tap(t, 'list');
+    // the toggle has not moved under the finger
+    expect(t.getCenter(find.byKey(const Key('list'))), before);
+    await tap(t, 'search');
+    expect(_panel, findsOneWidget);
+    expect(find.byKey(const Key('list')), findsOneWidget);
+  });
+
+  testWidgets('a title match is marked in the head, not repeated; a tag says it is one', (t) async {
+    final h = homeFolder(t);
+    await t.runAsync(() async {
+      await seedSearchBlessings(h);
+      final b = (await h.store.get('single'))!;
+      await h.store.update(b..tags = ['Winterlight']);
+    });
+    await pumpHome(t, h);
+    await _search(t, 'winter');
+    expect(find.descendant(of: _panel, matching: find.text(_otherTitle, findRichText: true)), findsOneWidget);
+    expect(find.descendant(of: _panel, matching: find.text(Strings.tags)), findsOneWidget);
+    expect(find.descendant(of: _panel, matching: find.text('Winterlight', findRichText: true)), findsOneWidget);
+  });
+
+  testWidgets('results stay on screen while the next answer is worked out', (t) async {
+    final h = homeFolder(t);
+    await t.runAsync(() => seedSearchBlessings(h));
+    await pumpHome(t, h);
+    await _search(t, 'lantern');
+    expect(_snippet(_deepMatch), findsOneWidget);
+    await t.enterText(find.byKey(_field), 'lanter');
+    await t.pump(const Duration(milliseconds: 16));
+    expect(_snippet(_deepMatch), findsOneWidget);
+    await settle(t);
+    expect(_snippet(_deepMatch), findsOneWidget);
+  });
 }

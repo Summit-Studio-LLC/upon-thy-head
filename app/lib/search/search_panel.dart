@@ -47,10 +47,14 @@ class _SearchPanelState extends State<SearchPanel> {
     final generation = ++_generation;
     final query = text.trim();
     _debounce?.cancel();
+    // the results shown stay until the next answer replaces them, so the panel does not shrink
+    // and grow at each letter, and a screen reader's place in them is kept
     setState(() {
-      _groups = null;
       _failed = false;
-      if (query.isEmpty) _collapsed.clear();
+      if (query.isEmpty) {
+        _groups = null;
+        _collapsed.clear();
+      }
     });
     if (query.isEmpty) return;
     _debounce = Timer(const Duration(milliseconds: 120), () async {
@@ -259,7 +263,8 @@ class _SearchPanelState extends State<SearchPanel> {
       maxScaleFactor: 1.4,
       child: MergeSemantics(
         child: Semantics(
-          label: Strings.searchBlessings,
+          // the placeholder names it while it is empty; typed, the field reads its text
+          label: _text.text.isEmpty ? null : Strings.searchBlessings,
           child: Phone.android
               ? m.Theme(
                   data: m.ThemeData(
@@ -307,7 +312,7 @@ class _SearchPanelState extends State<SearchPanel> {
     final who = recipient.isNotEmpty
         ? Strings.forName(recipient)
         : person != null && person.isNotEmpty
-        ? person
+        ? Strings.forPerson(person)
         : passing
         ? Strings.toPassAlong
         : Strings.forMe;
@@ -318,7 +323,11 @@ class _SearchPanelState extends State<SearchPanel> {
       if (b.draft) Strings.notReviewedNote,
     ].join(' · ');
     final open = !_collapsed.contains(b.id);
-    final canCollapse = group.snippets.length > 1;
+    // a match in the title is marked in the head itself, not repeated beneath it
+    final title = [for (final s in group.snippets) if (s.field == SearchField.title) s];
+    final rows = [for (final s in group.snippets) if (s.field != SearchField.title) s];
+    final count = group.found - title.length;
+    final canCollapse = rows.length > 1;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -333,7 +342,7 @@ class _SearchPanelState extends State<SearchPanel> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(b.shownTitle, style: serif(22, 26, p.ink)),
+                    Text.rich(_titleSpans(p, b, title.isEmpty ? null : title.first), style: serif(22, 26, p.ink)),
                     const SizedBox(height: 3),
                     Text(details, style: sans(13, 18, p.ink2)),
                   ],
@@ -345,8 +354,8 @@ class _SearchPanelState extends State<SearchPanel> {
                 maxScaleFactor: 1.6,
                 child: PillBtn(
                   key: ValueKey('search-toggle-${b.id}'),
-                  label: '${group.found} ${open ? '▴' : '▾'}',
-                  semanticsLabel: Strings.searchToggle(group.found, expanded: open),
+                  label: '$count ${open ? '▴' : '▾'}',
+                  semanticsLabel: Strings.searchToggle(count, expanded: open),
                   palette: p,
                   kind: PillKind.tonal,
                   height: 44,
@@ -356,14 +365,42 @@ class _SearchPanelState extends State<SearchPanel> {
               ),
           ],
         ),
-        if (open)
-          for (final snippet in group.snippets) _snippet(p, b, snippet),
+        if (open || !canCollapse)
+          for (final snippet in rows) _snippet(p, b, snippet),
       ],
     );
   }
 
+  /// The title, with the words of a title match marked (the match's text is the stored title, or a
+  /// stretch of it at its offset).
+  TextSpan _titleSpans(Palette p, Blessing b, Snippet? match) {
+    final title = b.shownTitle;
+    if (match == null || title != b.title) return TextSpan(text: title);
+    final marked = TextStyle(color: p.light);
+    final spans = <TextSpan>[];
+    var at = 0;
+    for (final mark in match.marks) {
+      final start = match.offset + mark.start, end = match.offset + mark.end;
+      if (start < at || end > title.length) continue;
+      spans
+        ..add(TextSpan(text: title.substring(at, start)))
+        ..add(TextSpan(text: title.substring(start, end), style: marked));
+      at = end;
+    }
+    spans.add(TextSpan(text: title.substring(at)));
+    return TextSpan(children: spans);
+  }
+
   Widget _snippet(Palette p, Blessing b, Snippet snippet) {
-    final spoken = snippet.field == SearchField.spoken;
+    // a name or tag says which it is (the words need no label)
+    final caption = switch (snippet.field) {
+      SearchField.spoken => Strings.spokenWords,
+      SearchField.from => Strings.fromField,
+      SearchField.recipient => Strings.forField,
+      SearchField.tags => Strings.tags,
+      SearchField.family => Strings.whoFor,
+      SearchField.words || SearchField.title => null,
+    };
     final label = '${snippet.clippedStart ? '…' : ''}${snippet.text}${snippet.clippedEnd ? '…' : ''}';
     final style = serif(17, 24, p.ink2);
     final marked = style.copyWith(
@@ -384,13 +421,13 @@ class _SearchPanelState extends State<SearchPanel> {
       padding: const EdgeInsets.only(left: 16, bottom: 4),
       child: OpenRow(
         palette: p,
-        semantics: spoken ? '${Strings.spokenWords}\n$label' : label,
+        semantics: caption != null ? '$caption\n$label' : label,
         onTap: () =>
             widget.onOpen(b, snippet.field == SearchField.words && snippet.paragraph >= 0 ? snippet.paragraph : null),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (spoken) Text(Strings.spokenWords, style: sans(13, 18, p.ink3)),
+            if (caption != null) Text(caption, style: sans(13, 18, p.ink3)),
             Text.rich(TextSpan(children: spans), style: style),
           ],
         ),

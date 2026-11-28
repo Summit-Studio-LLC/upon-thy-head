@@ -1730,7 +1730,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       !_receiving &&
       !_arrivalBusy &&
       !_recoveredSheet &&
-      _searchSession == null &&
       !_session.live &&
       _onboard == Onboard.none &&
       (_stage == Stage.home || (_stage == Stage.read && _aside == null) || _stage == Stage.settings || _stage == Stage.passing || _stage == Stage.links);
@@ -1747,6 +1746,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _nextArrival() async {
     if (!mounted || _inbox.isEmpty || !_arrivalMayShow) return;
+    // a file arriving takes the place of search (nothing typed there is worth keeping)
+    if (_searchSession != null) setState(() => _searchSession = null);
     _arrivalBusy = true;
     final f = _inbox.removeAt(0);
     Arrival a;
@@ -1797,7 +1798,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _lock.ready &&
         (_locked || (!_receiving && !_recoveredSheet)) &&
         !_arrivalBusy &&
-        _searchSession == null &&
         _onboard == Onboard.none &&
         _afterUnlock == null;
   }
@@ -1820,6 +1820,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _shortcut = null;
     if (place == null) return;
     debugPrint('shortcut: ${place.name} from ${_stage.name}');
+    // the shortcut goes where it leads at once; search closes for it
+    if (_searchSession != null) setState(() => _searchSession = null);
     if (_session.live || _stage == Stage.after || _stage == Stage.review || _stage == Stage.changes) return;
     if (_stage == Stage.record) {
       if (place == ShortcutPlace.home) _closeRecord();
@@ -2561,8 +2563,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   // ---- search on the sky ----
 
   void _openSearch() {
-    if (_locked || _stage != Stage.home || _list || _skyMenuOpen || _recoveredSheet || _receiving) return;
-    setState(() => _searchSession = Object());
+    if (_locked || _stage != Stage.home || _skyMenuOpen || _recoveredSheet || _receiving) return;
+    // from the list too, so the buttons beside it never move under a finger; search is over the sky
+    setState(() {
+      _list = false;
+      _searchSession = Object();
+    });
   }
 
   void _closeSearch() => setState(() => _searchSession = null);
@@ -2585,6 +2591,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (onRing) return _readOnRing(b, paragraph: paragraph);
     // Passed-along blessings and undated drafts have no light to focus.
     if (b.ownership == Ownership.forMe) _setRing(b.personId);
+    // the one copy "To pass along" and the review page share, so an edit made from here is the
+    // one the list holds (an older copy there would write the old words back later)
+    if (b.ownership == Ownership.passingOn) {
+      final kept = b;
+      _passing = _passing.any((x) => x.id == kept.id) ? [for (final x in _passing) x.id == kept.id ? kept : x] : [..._passing, kept];
+    }
     _aside = b;
     _readFrom = Stage.home;
     _readParagraph = paragraph;
@@ -2757,6 +2769,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    // a match from search is for the one visit it opened: once the reading page is left (Edit, Your
+    // links, a delete, home), the next visit starts at the top
+    if (_stage != Stage.read) _readParagraph = null;
     if (_sharedParked != null && !_locked && _stage == Stage.home) WidgetsBinding.instance.addPostFrameCallback((_) => _resumeShared());
     if (_afterUnlock != null && !_locked && _stage == Stage.home) WidgetsBinding.instance.addPostFrameCallback((_) => _resumeFirstRunAfterUnlock());
     final p = widget.palette;
@@ -2870,7 +2885,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         ),
                       ),
                     ),
-                    Positioned(left: 24, right: 12, top: top, child: KeyedSubtree(key: _headKey, child: _head(p))),
+                    // under open search the head goes (its glass showed through the panel)
+                    Positioned(
+                      left: 24,
+                      right: 12,
+                      top: top,
+                      child: Opacity(opacity: _searchSession == null ? 1 : 0, child: KeyedSubtree(key: _headKey, child: _head(p))),
+                    ),
                   ],
                 ),
               ),
@@ -3273,7 +3294,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           child: HeadButtons(
             palette: p,
             onMore: _openSettings,
-            onSearch: !_list && _search != null ? _openSearch : null,
+            onSearch: _search != null ? _openSearch : null,
             list: _blessings.isNotEmpty || _list ? _list : null,
             onList: () => setState(() => _list = !_list),
           ),
