@@ -2918,7 +2918,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             : _searchSession == null
                             ? SearchPanel.closing
                             : SearchPanel.opening,
-                        curve: easeOut,
+                        curve: SearchPanel.fade,
                         // closed, its buttons are back for a screen reader at once, not after the fade
                         alwaysIncludeSemantics: _searchSession == null,
                         child: KeyedSubtree(key: _headKey, child: _head(p)),

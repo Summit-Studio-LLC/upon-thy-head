@@ -94,6 +94,9 @@ void main() {
     debugPrint('SEARCHSHOT lock active: ${lock.active}');
     expect(lock.active, isTrue, reason: 'the device needs a passcode for the app lock');
     lock.lock();
+    // gone in the very next frame: a lock never waits for search's fade
+    await tester.pump();
+    expect(find.byKey(const Key('search-panel')), findsNothing);
     await wait(1500);
     expect(lock.locked, isTrue);
     await shot('07-locked-with-search-was-open');

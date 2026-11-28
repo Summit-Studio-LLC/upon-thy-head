@@ -1,7 +1,8 @@
 // Search on the sky, slowly, for a person to watch: the film made by tool/search_walkthrough.sh
 // (../design/sim/search/<platform>/search-walkthrough.mp4). The icon; the field; "heal" typed letter
 // by letter; a group collapsed and opened; a match read at its paragraph; back; "salud" finding
-// English blessings through the word list; Close; the lock. Its checks are search_shot_test.dart's;
+// English blessings through the word list; Close; opened again, and the lock. Search is closed and
+// opened again near the start too, with time between, so its fades can be watched frame by frame. Its checks are search_shot_test.dart's;
 // this one only paces the same steps for the eye. `REC start` and `REC stop` lines tell the script
 // when to film.
 
@@ -50,7 +51,11 @@ void main() {
     debugPrint('REC start');
     await wait(2500);
 
-    // 1–2: the icon, then the field
+    // 1–2: the icon, then the field; closed and opened again, to watch both fades
+    await tester.tap(find.byKey(const Key('search')));
+    await wait(1800);
+    await tester.tap(find.byKey(const Key('search-close')));
+    await wait(1500);
     await tester.tap(find.byKey(const Key('search')));
     await wait(1500);
 
@@ -87,7 +92,9 @@ void main() {
     await tester.tap(find.byKey(const Key('search-close')));
     await wait(2000);
 
-    // 8: the lock (on where the device has a passcode)
+    // 8: opened again, and the lock (on where the device has a passcode): search goes at once, no fade
+    await tester.tap(find.byKey(const Key('search')));
+    await wait(1500);
     expect(lock.active, isTrue, reason: 'the device needs a passcode for the app lock');
     lock.lock();
     await wait(3500);

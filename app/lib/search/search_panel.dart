@@ -26,11 +26,15 @@ class SearchPanel extends StatefulWidget {
     this.onGone,
   });
 
-  /// It fades in over [opening] and out, a little faster, over [closing] (ease out both ways), and
-  /// its own small changes take [quick]. With Reduce Motion each is instant.
-  static const opening = Duration(milliseconds: 240);
-  static const closing = Duration(milliseconds: 170);
+  /// It fades in over [opening] and out, a little faster, over [closing], and its own small changes
+  /// take [quick]. With Reduce Motion each is instant.
+  static const opening = Duration(milliseconds: 260);
+  static const closing = Duration(milliseconds: 180);
   static const quick = Duration(milliseconds: 160);
+
+  /// Its fades: the standard ease out. The app's sharper [easeOut] does nearly all its change in the
+  /// first fifth of the time, which on a phone read as a cut, not a fade; it is kept for motion.
+  static const Curve fade = Curves.easeOut;
 
   final Palette palette;
   final Future<List<SearchGroup>> Function(String query) search;
@@ -53,7 +57,8 @@ class _SearchPanelState extends State<SearchPanel> with SingleTickerProviderStat
     reverseDuration: SearchPanel.closing,
   );
   // out the same curve played backwards, so a close answers the finger at once and settles
-  late final Animation<double> _eased = CurvedAnimation(parent: _shown, curve: easeOut, reverseCurve: easeOut.flipped);
+  late final Animation<double> _eased =
+      CurvedAnimation(parent: _shown, curve: SearchPanel.fade, reverseCurve: SearchPanel.fade.flipped);
   bool _started = false;
   final _text = TextEditingController();
   final _focus = FocusNode();
@@ -554,7 +559,7 @@ class _SearchPanelState extends State<SearchPanel> with SingleTickerProviderStat
 
 
 /// Shows [child], and given a child with a new key, fades the old one out as the new one fades in
-/// ([SearchPanel.quick], ease out). The one going takes no touch and is gone for a screen reader
+/// ([SearchPanel.quick], [SearchPanel.fade]). The one going takes no touch and is gone for a screen reader
 /// from the moment it starts to go. With Reduce Motion the new one simply replaces it.
 class _Swap extends StatelessWidget {
   const _Swap({required this.alignment, required this.child});
@@ -564,8 +569,8 @@ class _Swap extends StatelessWidget {
   @override
   Widget build(BuildContext context) => AnimatedSwitcher(
     duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : SearchPanel.quick,
-    switchInCurve: easeOut,
-    switchOutCurve: easeOut,
+    switchInCurve: SearchPanel.fade,
+    switchOutCurve: SearchPanel.fade,
     layoutBuilder: (current, previous) =>
         Stack(alignment: alignment, children: [...previous, ?current]),
     transitionBuilder: (child, animation) => FadeTransition(
@@ -623,8 +628,8 @@ class _GoingState extends State<_Going> {
   );
 }
 
-/// A group's matches beneath its head: they unfold (height and fade, [SearchPanel.quick], ease
-/// out) and fold away. Folded, they take no touch and are gone for a screen reader at once; folded
+/// A group's matches beneath its head: they unfold (height and fade, [SearchPanel.quick],
+/// [SearchPanel.fade]) and fold away. Folded, they take no touch and are gone for a screen reader at once; folded
 /// away entirely, they are not built.
 class _Unfold extends StatefulWidget {
   const _Unfold({required this.open, required this.child});
@@ -641,7 +646,8 @@ class _UnfoldState extends State<_Unfold> with SingleTickerProviderStateMixin {
     duration: SearchPanel.quick,
     value: widget.open ? 1 : 0,
   );
-  late final Animation<double> _eased = CurvedAnimation(parent: _c, curve: easeOut, reverseCurve: easeOut.flipped);
+  late final Animation<double> _eased =
+      CurvedAnimation(parent: _c, curve: SearchPanel.fade, reverseCurve: SearchPanel.fade.flipped);
 
   @override
   void didUpdateWidget(_Unfold old) {
