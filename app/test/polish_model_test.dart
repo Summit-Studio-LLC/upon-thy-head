@@ -264,6 +264,36 @@ void main() {
       expect(applied(s, check(s, m)), s);
     });
 
+    test('a joined Spanish ordinal stays', () {
+      const s = 'Celebrarás tu vigesimoprimer cumpleaños con tu familia.';
+      const m = 'Celebrarás tu trigesimoprimer cumpleaños con tu familia.';
+      expect(applied(s, check(s, m, lang: 'es')), s);
+    });
+
+    test('a joined Spanish ordinal starting with décimo stays', () {
+      const s = 'Celebrarás tu decimotercera fiesta con tu familia.';
+      const m = 'Celebrarás tu decimotercero fiesta con tu familia.';
+      expect(applied(s, check(s, m, lang: 'es')), s);
+    });
+
+    test('a Spanish ordinal written as two words stays', () {
+      const s = 'Celebrarás tu vigésimo primero con tu familia.';
+      const m = 'Celebrarás tu trigésimo primero con tu familia.';
+      expect(applied(s, check(s, m, lang: 'es')), s);
+    });
+
+    test('a shortened Spanish ordinal in two words stays', () {
+      const s = 'Celebrarás tu vigésimo primer cumpleaños con tu familia.';
+      const m = 'Celebrarás tu vigésimo primor cumpleaños con tu familia.';
+      expect(applied(s, check(s, m, lang: 'es')), s);
+    });
+
+    test('a hyphenated English ordinal stays', () {
+      const s = 'You will celebrate your twenty-first birthday with your family.';
+      const m = 'You will celebrate your thirty-first birthday with your family.';
+      expect(applied(s, check(s, m)), s);
+    });
+
     test('a phrase for a phrase', () {
       const s = 'and I say these things in the name of Jesus Christ amen';
       final r = applied(s, check(s, 'And I say these words in the holy name of Jesus Christ. Amen.'));

@@ -297,10 +297,17 @@ class ModelCheck {
         _ordinal(w);
   }
 
+  // A joined Spanish ordinal still names a number, as in "vigesimoprimer".
+  static final _joinedSpanishOrdinal = RegExp(
+    r'^(?:decim|vigesim|trigesim|cuadragesim|quincuagesim|sexagesim|septuagesim|octogesim|nonagesim)[oa]'
+    r'(?:primer[oa]?|segund[oa]|tercer[oa]?|cuart[oa]|quint[oa]|sext[oa]|septim[oa]|octav[oa]|noven[oa])$',
+  );
+
   /// [w] is already folded. "teenth" words are the teen number plus th
   /// ("fifteenth" is fifteen + th). The tens take ieth ("twentieth" is twenty).
   /// Irregulars such as "first" and "fifth" are listed in [numberWords].
   static bool _ordinal(String w) {
+    if (_joinedSpanishOrdinal.hasMatch(w)) return true;
     if (w.endsWith('ieth') && w.length > 4 && numberWords.contains('${w.substring(0, w.length - 4)}y')) return true;
     if (w.endsWith('th') && w.length > 2 && numberWords.contains(w.substring(0, w.length - 2))) return true;
     // the tens and the rest in the plural: "forties" (forty), "hundreds", "millones"
@@ -478,7 +485,7 @@ class ModelCheck {
     //
     'doce', 'trece', 'catorce', 'quince', 'dieciseis', 'diecisiete', 'dieciocho', 'diecinueve', 'veinte', //
     'treinta', 'cuarenta', 'cincuenta', 'sesenta', 'setenta', 'ochenta', 'noventa', 'cien', 'ciento', 'mil', //
-    'millon', 'primero', 'primera', 'segundo', 'segunda', 'tercero', 'tercera', 'cuarto', 'cuarta', 'quinto', 'quinta', //
+    'millon', 'primer', 'primero', 'primera', 'segundo', 'segunda', 'tercer', 'tercero', 'tercera', 'cuarto', 'cuarta', 'quinto', 'quinta', //
     'sexto', 'sexta', 'septimo', 'septima', 'octavo', 'octava', 'noveno', 'novena', 'decimo', 'decima', //
     'undecimo', 'undecima', 'duodecimo', 'duodecima', 'vigesimo', 'vigesima', 'trigesimo', 'trigesima', //
     'centesimo', 'centesima', 'milesimo', 'milesima', 'cuadragesimo', 'cuadragesima', 'quincuagesimo', //
