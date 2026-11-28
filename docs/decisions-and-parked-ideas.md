@@ -4,6 +4,54 @@ Kept so nothing said in conversation is lost. Newest decisions first. Dates are 
 
 ## Decisions
 
+### 2026-11-27
+
+- **The seven findings left open from the review of the speech lane's last two commits are fixed: four in polish's check and three in the Android model download (from the coordinator's brief).** Codex workers built the first fixes. Each round then had a review by a provider that had not built it: Claude Opus reviewed Codex's work, and Codex reviewed the follow-ups the Claude lane lead built. Nothing was pushed, built for release or submitted.
+  - **Polish (`lib/polish/model_check.dart`, `lib/polish/model.dart`):**
+    - **A rotation wholly inside one homophone group is a move** (`c50567d`). "write … right … rite" becomes "right … rite … write" is refused. Mending two words both ways round ("your"↔"you're") still passes.
+    - **Signs and symbols beside a number stay** (`4124bd4`, `8f267fc`, `654ecbf`, `5bdb59d`). This covers:
+      - a minus with a space before the digit ("- 5");
+      - a dash typed as a minus ("–5", "—5");
+      - a minus before a bracket ("–(5)", "–( 5)");
+      - any gap that held a symbol ("5%", "$5").
+    - **Joined Spanish ordinals are numbers** (`a8f95fb`, `8f267fc`, `654ecbf`). Examples: "vigesimoprimer", "decimotercera", "vigesimoctavo", "decimoctava". "Primer", "tercer" and "nono" are numbers too.
+    - **Two neighbouring words both replaced are a phrase, and both stay as spoken** (`50edb20`, `654ecbf`). "a safe harbor" becomes "a sane barber" is refused. The rule also holds when the new words are names from the details. "Real peace" is one letter from Neal Pearce.
+    - **The neighbour rule holds across the cut between the model's pieces** (`5bdb59d`, `43d4baf`). The check now says whether an answer replaces the first and the last word of a piece. When the words either side of a cut are both replaced, neither change stays.
+  - **Android model download (`ModelStore.kt`):**
+    - The download now has its first JVM tests. A `Platform` seam carries the Android parts and checkpoint hooks pause a worker at the gaps (`e874354`). The only new dependency is JUnit, as `testImplementation`; it never ships.
+    - **A replaced worker never touches the new download's piece** (`2ef009b`). Each delete, open, write and rename by a worker happens under the download's lock, straight after an ownership check. Cancel hands ownership over at once and no longer waits up to 3 seconds for the old thread.
+    - **A finishing worker cannot clear its replacement** (`4c158e9`).
+    - **A wrong-size answer stops** (`2da078d`, `03386cb`, `c9553b7`, `f02fa5d`):
+      - A 200 with no length that ends cleanly short stops as a server problem.
+      - Five answers in a row that end short without getting further than any before also stop. Tries that get no answer, and failed writes on the phone, do not count. The count starts again after the one 416 start-over.
+      - A sized 200 that ends short is resumed.
+    - **What the screen shows comes only from the worker that owns the download** (`03386cb`, `c9553b7`, `f02fa5d`). A snapshot taken before a Cancel, Remove or new Download is never shown after it. Remove no longer says "ready" just before the model goes.
+  - **The lane lead's choices (open to change):**
+    - **A full name misheard in both words stays as spoken** ("anna gonsalez" stays; the person can mend it by hand). One misheard word of a name is still mended ("anna Gonzalez" becomes "Ana Gonzalez"). Letting names through side by side let ordinary words become names, so strictness won.
+    - **One case is left as it is:** a misheard word beside a word only capitalised, both in the details ("real peace" becomes "Neal Peace" with Neal and Peace in the details). It has the same shape as the full-name mend polish exists for. The Codex reviewer agreed.
+    - **A spelling mend beside any proposed replacement is refused, even one the check refuses itself** (the Codex worker's boundary, accepted by the Opus review).
+    - **Five answers in a row that get no further stop the download (`STALLS = 5`).** The piece and the remembered Download are kept, so Try again or the next launch carries on.
+    - **The final flush is not under the lock,** so Download on the main thread never waits for it.
+  - **Proven:**
+    - Each fix has a test that replays the reported case. Each failed on its parent and passes after.
+    - The ModelStore tests force each interleaving with latches and checkpoint hooks, never sleeps. All 16 passed in three runs, two of them full reruns.
+    - The polish files pass: `polish_model_test`, `polish_test`, `polish_light_test` and `polish_model_widget_test`, 156 tests, with every existing test unchanged. `flutter analyze lib/polish` is clean.
+    - The coordinator runs the broad gate.
+  - **Not proven:** nothing ran on a phone or an emulator. Two things were reasoned, not tested:
+    - the HTTP framing claims (that Android's stack reports a cut-off sized or chunked body as an error);
+    - a failed write being retried, because the JVM cannot fail a file write without a new seam.
+  - **Left open:**
+    - **Polish, from the last re-check of `43d4baf`:** where edge words at a cut are both replaced, a good mend merged into the same change is lost with them ("my hop child real, | (peace)" loses "hope"). This refuses too much and never changes meaning, so I left it under the strictness ruling (the lane lead's call).
+    - **Polish, pre-existing, low:**
+      - A cut between pieces at "–( | 5)" can still lose the minus.
+      - A capital word at the start of a piece cut mid-sentence ("with | Sarah") is judged as if it began a sentence.
+      - A piece the model mostly rewrote gives no report on its edge words.
+      - A piece of punctuation only, lying between two neighbouring words, hides them from each other.
+      - A homophone beside a spelling mend inside one piece ("sage peace" becomes "safe piece") keeps "piece".
+    - **Model download:**
+      - A replaced worker can still read, never change, the new piece while hashing.
+      - Remove does not report a file it failed to delete.
+
 ### 2026-11-25
 
 - **A defect sweep of the app and the website (from the coordinator's brief: find and fix real defects before families do).** Eight Codex reviews read the app and website by area and reported 71 findings. Claude lane leads reproduced each one and fixed what they confirmed, and a provider that did not build each fix reviewed it. About 105 commits, after `37548fc` up to `f13f4d2`, wait on local `master` for the next release. Nothing was pushed, built for release or submitted; the link service is still off.
