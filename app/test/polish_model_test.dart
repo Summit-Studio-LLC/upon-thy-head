@@ -321,13 +321,25 @@ void main() {
       expect(applied(s, check(s, m)), s);
     });
 
-    test('a full name from the details, misheard in both words, is mended', () {
-      const s = 'I lay my hands upon your head anna gonsalez and bless you with peace.';
-      final r = applied(s, check(s, 'I lay my hands upon your head, Ana Gonzalez, and bless you with peace.', names: {'Ana', 'Gonzalez'}));
-      expect(r, contains('Ana Gonzalez'));
-      // but a word of the details is no cover for a rewrite beside it
-      const t = 'I bless you to find a safe harbor in the years ahead.';
-      expect(applied(t, check(t, 'I bless you to find a sane Barber in the years ahead.', names: {'Barber'})), t);
+    // Two neighbouring words changed are a phrase even when the new words are names from the details:
+    // a blessing's own words can sit one letter from a name ("real peace", Neal Pearce). A full name
+    // misheard in both words stays as spoken; one misheard word of it is still mended.
+    test('names from the details are no cover for changing neighbouring words', () {
+      const s = 'I bless you to find real peace in the years ahead.';
+      expect(applied(s, check(s, 'I bless you to find Neal Pearce in the years ahead.', names: {'Neal', 'Pearce'})), s);
+      const t = 'I bless you to take great hops on the path ahead of you.';
+      expect(applied(t, check(t, 'I bless you to take Grace Hope on the path ahead of you.', names: {'Grace', 'Hope'})), t);
+      const u = 'I bless you to find a safe harbor in the years ahead.';
+      expect(applied(u, check(u, 'I bless you to find a sane Barber in the years ahead.', names: {'Barber'})), u);
+      const v = 'I lay my hands upon your head anna Gonzalez and bless you with peace.';
+      expect(applied(v, check(v, 'I lay my hands upon your head, Ana Gonzalez, and bless you with peace.', names: {'Ana', 'Gonzalez'})), contains('Ana Gonzalez'));
+    });
+
+    test('a minus before a bracketed number, and "nono", stay', () {
+      const s = 'The cold will be –(5) degrees this winter ahead.';
+      expect(applied(s, check(s, 'The cold will be (5) degrees this winter ahead.')), s);
+      const t = 'Celebrarás tu nono aniversario con tu familia.';
+      expect(applied(t, check(t, 'Celebrarás tu mono aniversario con tu familia.', lang: 'es')), t);
     });
 
     test('a homophone passes beside a refused spelling-distance mend', () {

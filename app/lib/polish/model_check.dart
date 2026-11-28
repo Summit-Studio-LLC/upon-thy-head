@@ -49,8 +49,6 @@ class ModelCheck {
     final replaced = <String>{};
     final soundReplaced = <String, Set<String>>{};
     final substituted = List<bool>.filled(a.length, false);
-    // the replacement of each substituted word is a word of the blessing's details
-    final toName = List<bool>.filled(a.length, false);
     bool sounds(String x, String y) => homophones[lang]!.any((set) => set.contains(x) && set.contains(y));
     for (final o in ops) {
       // a spoken word the answer leaves out may be the one it moved ("sight" taken from the end and
@@ -60,7 +58,6 @@ class ModelCheck {
       final from = _fold(a[o.i].text), to = _fold(b[o.j].text);
       if (from == to) continue;
       substituted[o.i] = true;
-      toName[o.i] = nameSet.contains(to);
       if (sounds(from, to)) {
         (soundReplaced[from] ??= {}).add(to);
       } else {
@@ -90,10 +87,10 @@ class ModelCheck {
           final from = _fold(a[o.i].text);
           final moved = to != from && (replaced.contains(to) ||
               soundReplaced.containsKey(to) && (!sounds(from, to) || soundRotation(from, to)));
-          // A full name from the details can be misheard word by word ("anna gonsalez"); its words
-          // may stand side by side. Any other neighbouring change makes this a phrase.
-          bool rewrites(int k) => k >= 0 && k < a.length && substituted[k] && !(nameSet.contains(to) && toName[k]);
-          final besideSwap = rewrites(o.i - 1) || rewrites(o.i + 1);
+          // Two neighbouring words changed are a phrase, even when the new words are names from
+          // the details: "real peace" is one letter from Neal Pearce. A full name misheard in both
+          // words therefore stays as spoken.
+          final besideSwap = o.i > 0 && substituted[o.i - 1] || o.i + 1 < a.length && substituted[o.i + 1];
           if (!moved && _swapOk(a[o.i].text, b[o.j].text, lang, nameSet, before, besideSwap: besideSwap)) {
             word[o.i] = b[o.j].text;
           } else {
@@ -224,8 +221,8 @@ class ModelCheck {
     return g;
   }
 
-  // a sign before a number, a dash typed as a minus among them ("–5")
-  static final _sign = RegExp(r'(?:[-−–—+±]\s*|[.,])$');
+  // a sign before a number, a dash typed as a minus among them ("–5"), also before a bracket ("–(5)")
+  static final _sign = RegExp(r'(?:[-−–—+±]\s*\(?|[.,])$');
 
   // punctuation and spaces only: no letters, digits, markup or symbols
   static final _gapChars = RegExp(r'^[\s.,;:!?¿¡…"“”‘’«»()\-–—]*$');
@@ -500,7 +497,7 @@ class ModelCheck {
     'doce', 'trece', 'catorce', 'quince', 'dieciseis', 'diecisiete', 'dieciocho', 'diecinueve', 'veinte', //
     'treinta', 'cuarenta', 'cincuenta', 'sesenta', 'setenta', 'ochenta', 'noventa', 'cien', 'ciento', 'mil', //
     'millon', 'primer', 'primero', 'primera', 'segundo', 'segunda', 'tercer', 'tercero', 'tercera', 'cuarto', 'cuarta', 'quinto', 'quinta', //
-    'sexto', 'sexta', 'septimo', 'septima', 'octavo', 'octava', 'noveno', 'novena', 'decimo', 'decima', //
+    'sexto', 'sexta', 'septimo', 'septima', 'octavo', 'octava', 'noveno', 'novena', 'nono', 'nona', 'decimo', 'decima', //
     'undecimo', 'undecima', 'duodecimo', 'duodecima', 'vigesimo', 'vigesima', 'trigesimo', 'trigesima', //
     'centesimo', 'centesima', 'milesimo', 'milesima', 'cuadragesimo', 'cuadragesima', 'quincuagesimo', //
     'quincuagesima', 'sexagesimo', 'sexagesima', 'septuagesimo', 'septuagesima', 'octogesimo', //
