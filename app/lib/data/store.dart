@@ -718,7 +718,7 @@ class SqliteBlessingStore implements BlessingStore {
       } catch (_) {}
     }
     // a page saved while the files went, still naming them: on the person's own ring
-    _db.execute("UPDATE blessings SET person_id = '' WHERE person_id = ?", [id]);
+    _quietly(() => _db.execute("UPDATE blessings SET person_id = '' WHERE person_id = ?", [id]));
   }
 
   @override
@@ -726,7 +726,8 @@ class SqliteBlessingStore implements BlessingStore {
     final rows = _db.select('SELECT audio FROM blessings WHERE id = ?', [id]);
     await _deleteNote(id);
     _deleteAside(id);
-    _db.execute('DELETE FROM blessings WHERE id = ?', [id]);
+    // told only by its code if it fails: SQLite's own error names the blessing's id (rule 2)
+    _quietly(() => _db.execute('DELETE FROM blessings WHERE id = ?', [id]));
     _forgetDeleted();
     if (rows.isNotEmpty) await _deleteFile(rows.first['audio'] as String);
     await _deleteParts(id);
