@@ -45,12 +45,9 @@ class ModelCheck {
     // replacement counts, also one refused on its own: in a rotation ("light,
     // sight, comfort" to "sight, comfort, light") the refused ones are what
     // show the passing one is a move. So a good mend to a word the answer also
-    // replaces elsewhere is refused too; the words then stay as spoken. Never
-    // words that sound the same: "your" and "you're" mended both ways round in
-    // one piece is two mends.
-    // replaced by a word that sounds the same: moved only for a change that is not itself one of
-    // those ("light" put in for "right" while "right" becomes "rite")
-    final replaced = <String>{}, soundReplaced = <String>{};
+    // replaces elsewhere is refused too; the words then stay as spoken.
+    final replaced = <String>{};
+    final soundReplaced = <String, Set<String>>{};
     bool sounds(String x, String y) => homophones[lang]!.any((set) => set.contains(x) && set.contains(y));
     for (final o in ops) {
       // a spoken word the answer leaves out may be the one it moved ("sight" taken from the end and
@@ -59,7 +56,21 @@ class ModelCheck {
       if (o.kind != _Op.swap) continue;
       final from = _fold(a[o.i].text), to = _fold(b[o.j].text);
       if (from == to) continue;
-      (sounds(from, to) ? soundReplaced : replaced).add(from);
+      if (sounds(from, to)) {
+        (soundReplaced[from] ??= {}).add(to);
+      } else {
+        replaced.add(from);
+      }
+    }
+    // Two words that sound alike may need mending both ways, but a return through
+    // a third word shows that the answer moved them.
+    bool soundRotation(String from, String to) {
+      final seen = {from, to};
+      bool returns(String via) {
+        if (via == from) return true;
+        return seen.add(via) && (soundReplaced[via]?.any(returns) ?? false);
+      }
+      return soundReplaced[to]?.any((via) => via != from && returns(via)) ?? false;
     }
     for (var k = 0; k < ops.length; k++) {
       final o = ops[k];
@@ -72,7 +83,8 @@ class ModelCheck {
           final before = o.i == 0 ? null : spoken.substring(a[o.i - 1].end, a[o.i].start);
           final to = _fold(b[o.j].text);
           final from = _fold(a[o.i].text);
-          final moved = to != from && (replaced.contains(to) || soundReplaced.contains(to) && !sounds(from, to));
+          final moved = to != from && (replaced.contains(to) ||
+              soundReplaced.containsKey(to) && (!sounds(from, to) || soundRotation(from, to)));
           if (!moved && _swapOk(a[o.i].text, b[o.j].text, lang, nameSet, before)) {
             word[o.i] = b[o.j].text;
           } else {

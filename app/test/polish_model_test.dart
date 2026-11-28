@@ -180,6 +180,12 @@ void main() {
       expect(r, s);
     });
 
+    test('a rotation within one homophone group is refused', () {
+      const s = 'You will write with your right hand during the rite and remember this day.';
+      const m = 'You will right with your rite hand during the write and remember this day.';
+      expect(applied(s, check(s, m)), s);
+    });
+
     test('two homophone mends in one piece both pass', () {
       const s = 'I know your going to find you\'re path in the years ahead.';
       expect(applied(s, check(s, 'I know you\'re going to find your path in the years ahead.')),
