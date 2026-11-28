@@ -124,11 +124,12 @@ void main() {
     expect(find.text('the light returns…', findRichText: true), findsOneWidget);
     expect(find.text('The spoken words'), findsOneWidget);
     final toggle = find.byKey(const Key('search-toggle-test'));
-    expect(find.descendant(of: toggle, matching: find.text('5')), findsOneWidget);
+    expect(find.descendant(of: toggle, matching: find.text('5 ▴')), findsOneWidget);
     await t.tap(toggle);
     await t.pumpAndSettle();
     expect(words, findsNothing);
     expect(find.text(_blessing.title), findsOneWidget);
+    expect(find.descendant(of: toggle, matching: find.text('5 ▾')), findsOneWidget);
     await t.tap(toggle);
     await t.pumpAndSettle();
     await t.tap(words);

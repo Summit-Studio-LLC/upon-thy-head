@@ -120,7 +120,11 @@ class _SearchPanelState extends State<SearchPanel> {
                         tween: Tween(begin: 0, end: 1),
                         builder: (context, value, child) => Transform.translate(
                           offset: Offset(0, -10 * (1 - value)),
-                          child: Opacity(opacity: value, child: child),
+                          child: Transform.scale(
+                            scaleX: .90 + .10 * value,
+                            alignment: Alignment.topRight,
+                            child: Opacity(opacity: value, child: child),
+                          ),
                         ),
                         child: _panel(p),
                       ),
@@ -341,7 +345,7 @@ class _SearchPanelState extends State<SearchPanel> {
                 maxScaleFactor: 1.6,
                 child: PillBtn(
                   key: ValueKey('search-toggle-${b.id}'),
-                  label: '${group.found}',
+                  label: '${group.found} ${open ? '▴' : '▾'}',
                   semanticsLabel: Strings.searchToggle(group.found, expanded: open),
                   palette: p,
                   kind: PillKind.tonal,
