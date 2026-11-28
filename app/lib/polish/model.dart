@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'change.dart';
 import 'model_check.dart';
 import 'model_instructions.dart';
+import 'words.dart';
 
 /// A language model that runs on the phone itself and nowhere else. On iPhone and iPad it is Apple's
 /// on-device model (ios/Runner/PhoneModel.swift); Android has none yet, and one can be added by
@@ -122,6 +123,7 @@ class ModelSource {
     work?._model = model;
     final instructions = ModelInstructions.of(lang, names: names);
     final perPiece = <List<Change>>[];
+    final edges = <(bool, bool)>[];
     final all = pieces(spoken);
     final ranges = List<TextRange>.unmodifiable([for (final p in all) TextRange(start: p.start, end: p.start + p.text.length)]);
     for (final (i, p) in all.indexed) {
@@ -139,20 +141,24 @@ class ModelSource {
         work?._running.remove(id);
       }
       if (work?.cancelled ?? false) return const [];
-      perPiece.add([if (answer != null) ...ModelCheck.changes(p.text, answer, language: lang, names: names, offset: p.start, source: name)]);
+      var edge = (false, false);
+      perPiece.add([
+        if (answer != null)
+          ...ModelCheck.changes(p.text, answer, language: lang, names: names, offset: p.start, source: name, edges: (f, l) => edge = (f, l)),
+      ]);
+      edges.add(edge);
     }
     if (!(work?.cancelled ?? false)) onPiece?.call(ranges.length, ranges);
-    // The check refuses two neighbouring words both changed, but it sees one piece at a time: the
-    // last word of a piece and the first of the next are neighbours too ("real | peace" to Neal
-    // Pearce). When both are changed, neither is kept.
+    // The check refuses two neighbouring words both replaced, but it sees one piece at a time: the
+    // last word of a piece and the first of the next are neighbours too ("real, | (peace)" to Neal
+    // Pearce). When the answers replace both, whether or not the check passed each, neither stays.
     for (var i = 0; i + 1 < perPiece.length; i++) {
-      final end = ranges[i].end, next = ranges[i + 1].start;
-      bool atEnd(Change c) => c.kind == ChangeKind.grammar && c.end == end;
-      bool atStart(Change c) => c.kind == ChangeKind.grammar && c.start == next;
-      if (perPiece[i].any(atEnd) && perPiece[i + 1].any(atStart)) {
-        perPiece[i].removeWhere(atEnd);
-        perPiece[i + 1].removeWhere(atStart);
-      }
+      if (!edges[i].$2 || !edges[i + 1].$1) continue;
+      final last = wordPattern.allMatches(all[i].text).last, first = wordPattern.firstMatch(all[i + 1].text)!;
+      final lastStart = all[i].start + last.start, lastEnd = all[i].start + last.end;
+      final firstStart = all[i + 1].start + first.start, firstEnd = all[i + 1].start + first.end;
+      perPiece[i].removeWhere((c) => c.start < lastEnd && c.end > lastStart);
+      perPiece[i + 1].removeWhere((c) => c.start < firstEnd && c.end > firstStart);
     }
     return [for (final cs in perPiece) ...cs];
   }

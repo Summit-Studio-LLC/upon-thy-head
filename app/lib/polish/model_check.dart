@@ -22,8 +22,12 @@ class ModelCheck {
 
   /// The changes [suggested] makes to [spoken] that pass the check, at offsets in [spoken] plus
   /// [offset]. [names] are the words of the blessing's own details (who gave it, who it was for, its
-  /// title, the family member's name), against which a corrected name is checked.
-  static List<Change> changes(String spoken, String suggested, {required String language, Set<String> names = const {}, int offset = 0, String source = 'model'}) {
+  /// title, the family member's name), against which a corrected name is checked. [edges] hears
+  /// whether the answer puts another word (not only other capitals or accents) for the first and
+  /// for the last spoken word, passed or not: the pieces either side of a cut are checked apart
+  /// (model.dart), and their edge words are neighbours too.
+  static List<Change> changes(String spoken, String suggested,
+      {required String language, Set<String> names = const {}, int offset = 0, String source = 'model', void Function(bool first, bool last)? edges}) {
     final lang = rulesLanguage(language);
     final text = stripWrapping(suggested);
     final a = _tokens(spoken), b = _tokens(text);
@@ -64,6 +68,7 @@ class ModelCheck {
         replaced.add(from);
       }
     }
+    edges?.call(substituted.first, substituted.last);
     // Two words that sound alike may need mending both ways, but a return through
     // a third word shows that the answer moved them.
     bool soundRotation(String from, String to) {

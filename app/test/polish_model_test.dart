@@ -484,6 +484,29 @@ void main() {
       expect(applyChanges(s, await ModelSource(one).find(s, 'en', names: {'Pearce'})), contains('real Pearce'));
     });
 
+    test('a cut between pieces at punctuation is still a cut between neighbours', () async {
+      final s = '${'and ' * 298}real, (peace) in the years ahead';
+      final ps = ModelSource.pieces(s);
+      expect(ps.map((p) => p.text.split(' ').last), ['real,', 'ahead']);
+      final both = FakeModel((t) => t.endsWith(' real,') ? t.replaceFirst(RegExp(r'real,$'), 'Neal,') : t.replaceFirst('(peace)', '(Pearce)'));
+      expect(applyChanges(s, await ModelSource(both).find(s, 'en', names: {'Neal', 'Pearce'})), s);
+    });
+
+    test('mends at a cut stand when the words either side are not both replaced', () async {
+      // "child" stays as it was though the change before it takes it in ("hope, child")
+      final s = '${'and ' * 295}grow my hop child anna gonzalez in the years ahead';
+      final ps = ModelSource.pieces(s);
+      expect(ps[0].text, endsWith(' child'));
+      final m = FakeModel((t) => t.endsWith(' child') ? t.replaceFirst('my hop child', 'my hope, child') : t.replaceFirst('anna', 'Ana'));
+      final r = applyChanges(s, await ModelSource(m).find(s, 'en', names: {'Ana'}));
+      expect(r, contains('my hope, child Ana gonzalez'));
+      // an accent is no replaced word: "Ana | González"
+      final t = '${'and ' * 297}grow anna gonzalez in the years ahead';
+      expect(ModelSource.pieces(t)[0].text, endsWith(' anna'));
+      final a = FakeModel((x) => x.endsWith(' anna') ? x.replaceFirst(RegExp(r'anna$'), 'Ana') : x.replaceFirst('gonzalez', 'González'));
+      expect(applyChanges(t, await ModelSource(a).find(t, 'en', names: {'Ana', 'González'})), contains('Ana González'));
+    });
+
     test('changes from several pieces land at the right offsets', () async {
       final sentences = [for (var i = 0; i < 30; i++) 'brother sam i bless thee that there home will have peace and joy in the years ahead number $i'];
       final s = sentences.join('.\n\n');
