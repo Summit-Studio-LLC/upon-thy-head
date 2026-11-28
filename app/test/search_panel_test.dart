@@ -333,6 +333,10 @@ void main() {
     expect(opacityOf(clear()), inExclusiveRange(0, 1));
     // the first letter: the status fades, keeping its room, until the answer comes
     final height = t.getSize(_card).height;
+    // the results grow only downwards: as wide for a short status as for the matches
+    double resultsWidth() => t.getSize(find.byType(AnimatedSize)).width;
+    final width = resultsWidth();
+    expect(width, greaterThan(300));
     expect(opacityOf(find.text(Strings.searchEmpty)), inExclusiveRange(0, 1));
     await t.pump(const Duration(milliseconds: 60));
     expect(t.getSize(_card).height, height);
@@ -340,6 +344,7 @@ void main() {
     final words = find.text('…Keep the light', findRichText: true);
     expect(opacityOf(words), inExclusiveRange(0, 1));
     expect(t.getSize(_card).height, inExclusiveRange(height, 874));
+    expect(resultsWidth(), width);
     await t.pumpAndSettle();
     expect(opacityOf(words), 1);
 

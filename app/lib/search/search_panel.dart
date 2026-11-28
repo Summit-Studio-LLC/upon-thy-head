@@ -32,8 +32,9 @@ class SearchPanel extends StatefulWidget {
   static const closing = Duration(milliseconds: 180);
   static const quick = Duration(milliseconds: 160);
 
-  /// Its fades: the standard ease out. The app's sharper [easeOut] does nearly all its change in the
-  /// first fifth of the time, which on a phone read as a cut, not a fade; it is kept for motion.
+  /// Its fades, and the panel's change of height: the standard ease out. The app's sharper
+  /// [easeOut] does nearly all its change in the first fifth of the time, which on a phone read as a
+  /// cut, not a fade (and made the panel jump to its new height); the arrow's turn keeps it.
   static const Curve fade = Curves.easeOut;
 
   final Palette palette;
@@ -403,11 +404,16 @@ class _SearchPanelState extends State<SearchPanel> with SingleTickerProviderStat
       );
     }
     final swap = _Swap(alignment: Alignment.topCenter, child: shown);
-    // the panel takes its new height smoothly. With Reduce Motion it simply takes it (an AnimatedSize
-    // with no duration marks itself for layout during its own layout, and Flutter throws).
-    return MediaQuery.disableAnimationsOf(context)
-        ? swap
-        : AnimatedSize(duration: SearchPanel.quick, curve: easeOut, alignment: Alignment.topCenter, child: swap);
+    // the panel takes its new height smoothly, at its full width throughout (a short status alone is
+    // narrower, and growing sideways too clipped the first results at both edges). With Reduce
+    // Motion it simply takes it (an AnimatedSize with no duration marks itself for layout during its
+    // own layout, and Flutter throws).
+    return SizedBox(
+      width: double.infinity,
+      child: MediaQuery.disableAnimationsOf(context)
+          ? swap
+          : AnimatedSize(duration: SearchPanel.quick, curve: SearchPanel.fade, alignment: Alignment.topCenter, child: swap),
+    );
   }
 
   Widget _group(Palette p, SearchGroup group) {
