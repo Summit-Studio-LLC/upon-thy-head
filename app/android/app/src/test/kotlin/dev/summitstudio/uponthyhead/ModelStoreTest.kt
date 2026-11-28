@@ -8,6 +8,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -176,6 +177,75 @@ class ModelStoreTest {
         }
     }
 
+    @Test
+    fun short200WithoutContentLengthStopsAsServerProblem() {
+        val short = model.copyOf(64)
+        val store = downloadWithResponses(
+            listOf(null), 0,
+            200 to short.inputStream(),
+            200 to short.inputStream(),
+        )
+
+        assertEquals("server", store.describe(spec)["problem"])
+    }
+
+    @Test
+    fun short206RestartsOnceThenStopsOnShort200() {
+        part.writeBytes(model.copyOf(32))
+        val store = downloadWithResponses(
+            listOf("bytes=32-", "bytes=64-", null), 1,
+            206 to model.copyOfRange(32, 64).inputStream(),
+            416 to ByteArray(0).inputStream(),
+            200 to model.copyOf(64).inputStream(),
+            200 to model.copyOf(64).inputStream(),
+        )
+
+        assertEquals("server", store.describe(spec)["problem"])
+    }
+
+    @Test
+    fun readFailureWaitsAndResumesFromTheBytesWritten() {
+        val dropping = object : InputStream() {
+            private val prefix = model.copyOf(64).inputStream()
+
+            override fun read() = error("Expected a buffered read")
+
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                val n = prefix.read(b, off, len)
+                if (n < 0) throw IOException("connection dropped")
+                return n
+            }
+        }
+        val store = downloadWithResponses(
+            listOf(null, "bytes=64-"), 1,
+            200 to dropping,
+            206 to model.copyOfRange(64, model.size).inputStream(),
+        )
+
+        assertArrayEquals(model, store.ready(spec)?.readBytes())
+    }
+
+    private fun downloadWithResponses(
+        expectedRanges: List<String?>,
+        expectedWaits: Int,
+        vararg responses: Pair<Int, InputStream>,
+    ): ModelStore {
+        val ranges = mutableListOf<String?>()
+        var next = 0
+        val platform = TestPlatform(folder.root) {
+            // Cap retries by attempt count so an unexpected retry fails an assertion.
+            val (status, body) = responses.getOrNull(next++) ?: throw InterruptedException()
+            Response(status, body) { range -> ranges.add(range) }
+        }
+        val store = ModelStore(platform, {})
+        store.download(spec)
+        platform.nextRequestWorker().finish()
+
+        assertEquals("Range headers before stopping", expectedRanges, ranges)
+        assertEquals("connection waits before stopping", expectedWaits, platform.networkWaits)
+        return store
+    }
+
     private class WorkerGate {
         private val arrived = CountDownLatch(1)
         private val proceed = Semaphore(0)
@@ -209,7 +279,10 @@ class ModelStoreTest {
             requests.add(Thread.currentThread())
             return respond()
         }
-        override fun waitForNetwork(ms: Long) = Unit
+        var networkWaits = 0
+            private set
+
+        override fun waitForNetwork(ms: Long) { networkWaits++ }
 
         fun nextRequestWorker(): Thread =
             checkNotNull(requests.poll(10, TimeUnit.SECONDS)) { "The worker did not request a response" }
@@ -219,13 +292,13 @@ class ModelStoreTest {
         private val status: Int,
         private val body: InputStream = ByteArray(0).inputStream(),
         private val length: Long = -1,
-        private val beforeResponse: () -> Unit = {},
+        private val beforeResponse: (String?) -> Unit = {},
     ) : HttpURLConnection(URL("http://127.0.0.1/speech")) {
         override fun connect() = Unit
         override fun disconnect() = Unit
         override fun usingProxy() = false
         override fun getResponseCode(): Int {
-            beforeResponse()
+            beforeResponse(getRequestProperty("Range"))
             return status
         }
         override fun getInputStream() = body

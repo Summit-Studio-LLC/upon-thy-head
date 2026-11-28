@@ -292,6 +292,11 @@ class ModelStore internal constructor(
                         }
                     }
                 }
+                // A whole response that ends cleanly is the server's file, even without a length.
+                // A broken connection throws during the read, so it can still be resumed.
+                if (code == 200 && have < spec.bytes) {
+                    throw ServerException("HTTP 200 ended at $have of ${spec.bytes}")
+                }
             } finally {
                 c.disconnect()
             }
