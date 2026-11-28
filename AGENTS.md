@@ -28,7 +28,7 @@ A free app for iPhone, iPad and Android that turns a priesthood blessing into a 
 - **Every string in English and Spanish**, in `app/lib/strings.dart` (iPad wording in `strings_ipad.dart`; Android wording has its own entries there). Note any Spanish you are unsure of in `docs/spanish-strings.md`.
 - **Screen readers.** Every control needs a semantics node with the same tap action as its gesture. The pattern is in `app/lib/widgets/buttons.dart`; `app/test/screen_reader_test.dart` presses every control through the semantics tree.
 - **Text size.** Screens must hold up at the largest accessibility text size. On wide screens, pages are centred columns (`app/lib/widgets/measure.dart`).
-- **The store** is SQLite (`app/lib/data/store.dart`) with numbered migrations; it is at version 10. A schema change needs a migration and a test that an older store still opens with its blessings intact.
+- **The store** is SQLite (`app/lib/data/store.dart`) with numbered migrations; it is at version 11 (11 added the search index). A schema change needs a migration and a test that an older store still opens with its blessings intact.
 - **The file and link formats** are versioned and have test vectors shared by the app and the website (`website/protocol-vectors.json`, made by `website/scripts/make-vectors.mjs`, checked by `app/integration_test/protocol_vectors.dart`). Change the format, the docs and the vectors together, and keep every older file and link readable.
 - **Comments** say why, in plain English. Match the style of the file you are in. Make small exact edits; do not reformat or rewrite a file you are not replacing.
 
