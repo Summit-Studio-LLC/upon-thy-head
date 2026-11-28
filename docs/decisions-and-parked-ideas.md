@@ -80,6 +80,16 @@ Kept so nothing said in conversation is lost. Newest decisions first. Dates are 
     - **Android:** the lock-cover focus and window gaps, a writer outlasting Amen, and rebuilding from readable parts. The review rated that routine broken.
     - **Home:** a blessing kept during a review missing from the sky on some ways home, and the camera's aim.
     - **iOS Inbox:** linked folders and file counts in the receive logs.
+  - **Review of the speech lane's last two commits (`55a6de3` polish, `9d768e1` Android model download), by Codex, after the gate; seven should-fix findings, none fixed:**
+    - **Polish's checks (`lib/polish/model_check.dart`), each reproduced against `55a6de3`; the phone's model could change meaning:**
+      - Words swapped wholly within a homophone group pass. For example, "write with your right hand during the rite" becomes "right … rite … write".
+      - A minus with a space before the digit ("- 5 degrees") can be dropped. So can a "%" after a number ("5% each year" becomes "5 each year").
+      - Compound Spanish ordinals are not recognised. "vigesimoprimer" (21st) can become "trigesimoprimer" (31st).
+      - Neighbouring single-word changes are each judged alone, so a phrase can be rewritten. "a safe harbor" becomes "a sane barber".
+    - **Android model download (`ModelStore.kt`), from reading the code:**
+      - After Cancel, a worker that was replaced can delete the new download's `.part`, or truncate it on a `200`. The delete and the open happen outside the lock.
+      - An old worker's `thread = null` in `finally` can stop the worker that replaced it.
+      - A short chunked `200` with no `Content-Length` is retried for ever.
   - **Known risks recorded:** see the lane reports. They include Replace mine then Finish while words are pending, removal reporting failure after it committed, and the sent-link record held in memory only.
   - **Questions for Noah:**
     - **ES-7:** a typed "Blessing"/"Bendición" title reads as untitled. Option A is a v11 migration; option B is to document it.
