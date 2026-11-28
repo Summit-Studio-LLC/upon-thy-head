@@ -308,6 +308,99 @@ class ModelStoreTest {
     }
 
     @Test
+    fun aReplacedWorkerCannotPostOverTheNewDownloadsReady() {
+        val oldResponse = WorkerGate()
+        val newResponse = WorkerGate()
+        val requests = AtomicInteger()
+        val oldRef = java.util.concurrent.atomic.AtomicReference<Thread?>()
+        val newRef = java.util.concurrent.atomic.AtomicReference<Thread?>()
+        val platform = TestPlatform(folder.root) {
+            when (requests.incrementAndGet()) {
+                1 -> Response(404)
+                2 -> Response(200, model.inputStream(), spec.bytes) { newResponse.pause() }
+                else -> throw InterruptedException()
+            }
+        }
+        // If the old worker, on its way out, posts at all, its snapshot was taken while the new
+        // download was still downloading: let that one finish, and post "ready", first.
+        platform.beforePost = {
+            if (Thread.currentThread() === oldRef.get()) {
+                newResponse.release()
+                Thread.interrupted() // Cancel's interrupt, which would end the join at once
+                newRef.get()?.join(10_000)
+            }
+        }
+        val seen = java.util.Collections.synchronizedList(mutableListOf<Any?>())
+        val store = ModelStore(platform, { seen.add(it["state"]) }) { point ->
+            if (point == ModelStore.Checkpoint.RESPONSE_OWNED && requests.get() == 1) oldResponse.pause()
+        }
+        store.download(spec)
+        val old = platform.nextRequestWorker().also { oldRef.set(it) }
+        var replacement: Thread? = null
+        try {
+            oldResponse.awaitArrival()
+            store.cancel(spec)
+            store.download(spec)
+            replacement = platform.nextRequestWorker().also { newRef.set(it) }
+            newResponse.awaitArrival()
+            oldResponse.release()
+            old.finish()
+            newResponse.release()
+            replacement.finish()
+
+            assertEquals("ready", seen.last())
+        } finally {
+            oldResponse.release()
+            newResponse.release()
+            old.finish()
+            replacement?.finish()
+        }
+    }
+
+    @Test
+    fun startingOverAfter416ForgetsHowFarTheOldPieceGot() {
+        // Byte 96 reached, the server will not resume (416), and the piece starts over: the new
+        // piece keeps getting further, if never as far as 96 before a drop, and must not stop.
+        fun cut(from: Int, to: Int) = object : InputStream() {
+            private val bytes = model.copyOfRange(from, to).inputStream()
+            override fun read() = error("Expected a buffered read")
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                val n = bytes.read(b, off, len)
+                if (n < 0) throw IOException("connection dropped")
+                return n
+            }
+        }
+        val answers = listOf(
+            Response(200, cut(0, 96), spec.bytes),
+            Response(416),
+            Response(200, cut(0, 16), spec.bytes),
+            Response(206, cut(16, 32)),
+            Response(206, cut(32, 48)),
+            Response(206, cut(48, 64)),
+            Response(206, cut(64, 80)),
+            Response(206, model.copyOfRange(80, 128).inputStream()),
+        )
+        val next = AtomicInteger()
+        val platform = TestPlatform(folder.root) { answers.getOrNull(next.getAndIncrement()) ?: throw InterruptedException() }
+        val store = ModelStore(platform, {})
+        store.download(spec)
+        platform.nextRequestWorker().finish()
+
+        assertEquals(null, store.describe(spec)["problem"])
+        assertArrayEquals(model, store.ready(spec)?.readBytes())
+    }
+
+    @Test
+    fun removeNeverSaysReadyAfterTheModelIsGone() {
+        File(folder.root, spec.name).writeBytes(model)
+        val seen = mutableListOf<Any?>()
+        val store = ModelStore(TestPlatform(folder.root) { error("No request expected") }, { seen.add(it["state"]) })
+        store.remove(spec)
+
+        assertEquals(listOf("absent"), seen)
+    }
+
+    @Test
     fun short200WithoutContentLengthStopsAsServerProblem() {
         val short = model.copyOf(64)
         val store = downloadWithResponses(

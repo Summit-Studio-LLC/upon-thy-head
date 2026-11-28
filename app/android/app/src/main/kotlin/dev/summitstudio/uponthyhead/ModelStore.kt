@@ -115,11 +115,19 @@ class ModelStore internal constructor(
         )
     }
 
-    private fun send(spec: Spec, force: Boolean = false) {
+    /**
+     * [worker]: sent by the download's thread, which speaks only while it owns the download. One that
+     * was replaced would otherwise post the new download's "downloading" after that one's "ready".
+     */
+    private fun send(spec: Spec, force: Boolean = false, worker: Boolean = false) {
         val now = System.currentTimeMillis()
         if (!force && now - lastSent < 250) return
+        val g = synchronized(this) { if (worker && !ownsDownload()) return; generation }
         lastSent = now
-        val g = generation
+        post(spec, g)
+    }
+
+    private fun post(spec: Spec, g: Int) {
         val d = describe(spec)
         platform.post { if (g == generation) changed(d) }
     }
@@ -144,6 +152,21 @@ class ModelStore internal constructor(
     /** Stop and forget the Download, removing what had come. */
     @Synchronized
     fun cancel(spec: Spec) {
+        stop(spec)
+        send(spec, true)
+    }
+
+    /** Settings: take the model off the phone. */
+    @Synchronized
+    fun remove(spec: Spec) {
+        // Not cancel(): it would say "ready" while the model is still there, just before it goes.
+        stop(spec)
+        file(spec).delete()
+        dir.listFiles()?.forEach { it.delete() }
+        send(spec, true)
+    }
+
+    private fun stop(spec: Spec) {
         // Give up ownership before removing the piece. The worker may be waiting for this
         // lock or for the server, so waiting for it here would hold up Cancel.
         val worker = thread
@@ -153,16 +176,6 @@ class ModelStore internal constructor(
         platform.forget()
         part(spec).delete()
         problem = null
-        send(spec, true)
-    }
-
-    /** Settings: take the model off the phone. */
-    @Synchronized
-    fun remove(spec: Spec) {
-        cancel(spec)
-        file(spec).delete()
-        dir.listFiles()?.forEach { it.delete() }
-        send(spec, true)
     }
 
     private fun ownsDownload() = thread === Thread.currentThread()
@@ -192,6 +205,9 @@ class ModelStore internal constructor(
                 try {
                     if (fetch(spec, startedOver)) break
                     startedOver = true // fetch only asks to start over after a 416
+                    // a new piece from byte 0: how far the old one got says nothing of this one
+                    furthest = -1L
+                    stalls = 0
                     wait = 2000L
                 } catch (e: RoomException) {
                     stopped("room")
@@ -224,7 +240,7 @@ class ModelStore internal constructor(
                     // lost the connection: wait for one, then carry on from where it stopped
                     Log.i(TAG, "interrupted at ${part(spec).length()} bytes: $e; waiting for a connection")
                     doing("waiting")
-                    send(spec, true)
+                    send(spec, true, worker = true)
                     platform.waitForNetwork(wait)
                     wait = (wait * 2).coerceAtMost(30_000)
                     doing("downloading")
@@ -233,14 +249,19 @@ class ModelStore internal constructor(
         } catch (e: InterruptedException) {
             // cancelled
         } finally {
+            var last: Int? = null
             if (ownsDownload()) {
                 checkpoint?.invoke(Checkpoint.FINISH_OWNED)
                 synchronized(this) {
-                    // Cancel and Download can replace this worker while it is finishing.
-                    if (ownsDownload()) thread = null
+                    // Cancel and Download can replace this worker while it is finishing. Only the
+                    // owner says it has stopped (see send); Cancel has spoken for a replaced one.
+                    if (ownsDownload()) {
+                        thread = null
+                        last = generation
+                    }
                 }
             }
-            send(spec, true)
+            last?.let { post(spec, it) }
         }
     }
 
@@ -310,31 +331,32 @@ class ModelStore internal constructor(
                     checkOwner()
                     FileOutputStream(part, append)
                 }
-                try {
-                    output.use { out ->
-                        c.inputStream.use { inp ->
-                            val buf = ByteArray(64 * 1024)
-                            while (true) {
-                                if (Thread.interrupted()) throw InterruptedException()
-                                checkOwner()
-                                val n = inp.read(buf)
-                                if (n < 0) break
-                                synchronized(this) {
-                                    checkOwner()
-                                    out.write(buf, 0, n)
-                                }
-                                have += n
-                                if (have > spec.bytes) break
-                                send(spec)
+                output.use { out ->
+                    c.inputStream.use { inp ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            if (Thread.interrupted()) throw InterruptedException()
+                            checkOwner()
+                            // only a cut-off answer counts towards STALLS; a failed write is the phone's
+                            val n = try {
+                                inp.read(buf)
+                            } catch (e: IOException) {
+                                throw CutShort(have, "cut off at $have of ${spec.bytes}: $e", e)
                             }
-                            // Not under the lock, so Download on the main thread need not wait: a flush
-                            // changes no bytes, even on the new download's piece if Cancel could not remove
-                            // it, and only the owner goes on to check and rename the piece.
-                            out.fd.sync()
+                            if (n < 0) break
+                            synchronized(this) {
+                                checkOwner()
+                                out.write(buf, 0, n)
+                            }
+                            have += n
+                            if (have > spec.bytes) break
+                            send(spec, worker = true)
                         }
+                        // Not under the lock, so Download on the main thread need not wait: a flush
+                        // changes no bytes, even on the new download's piece if Cancel could not remove
+                        // it, and only the owner goes on to check and rename the piece.
+                        out.fd.sync()
                     }
-                } catch (e: IOException) {
-                    throw CutShort(have, "cut off at $have of ${spec.bytes}: $e", e)
                 }
                 // A whole response with no length that ends cleanly is the server's file. A broken
                 // connection throws during the read of a sized or chunked body, and a sized one that
@@ -348,7 +370,7 @@ class ModelStore internal constructor(
             if (part.length() < spec.bytes) throw CutShort(part.length(), "ended at ${part.length()} of ${spec.bytes}")
         }
         doing("checking")
-        send(spec, true)
+        send(spec, true, worker = true)
         val sha = sha256(part)
         // Under the lock download() and cancel() hold, so a cancel cannot come between the check and
         // the files: cancelled while checking, and started again, the piece is the new download's.
