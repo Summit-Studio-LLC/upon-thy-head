@@ -4,6 +4,14 @@ Kept so nothing said in conversation is lost. Newest decisions first. Dates are 
 
 ## Decisions
 
+### 2026-11-30
+
+- **iPhone and iPad 1.2 (build 18) is submitted to Apple (Noah: "Looks good to me, let's push it for distribution").** Done through Apple's API on 2026-11-30 at 20:53 UTC. The new App Store version "1.2" has build 18 attached. Review submission `04064a06-645b-41ce-9a4d-9170687c05cb` is waiting for review.
+  - **"What's New", in English and Spanish (Claude's wording, for Noah to overrule):** search leads (the magnifying glass at the top of the sky, matches grouped by blessing, small typing mistakes allowed, related words in both languages, all on the device). Then four lines on the other changes since 1.1: a recording is kept until its words are saved; polish keeps numbers, names and Spanish ordinals; less shows while locked; fixes to sending and receiving. es-MX and es-ES share the Spanish text.
+  - **Release: automatically after approval (Claude's choice).** Noah's "push it for distribution" was taken as the word to release, so 1.2 does not wait as 1.0 and 1.1 did. To hold it instead, set the version to manual release in App Store Connect before Apple approves it.
+  - **Carried over from 1.1:** the 42 captioned pictures (7 iPhone and 7 iPad per locale), the description, keywords, promotional text and review details. The build declares no non-exempt encryption.
+  - **Not included:** Android. Its 1.1.0 build 17 is still in Google's review with managed publishing, and no Android 1.2 bundle was built. Nothing was pushed to git.
+
 ### 2026-11-28
 
 - **TestFlight: version 1.2.0, build 18, with search (Noah: "push the test flight").** Uploaded from `c4eaa0a` with `tool/testflight.sh --upload`. Apple's check and the upload both passed (delivery `70537d3e-2960-4adb-85e2-8c694d511392`, 29 MB). Before it, the full check on `2923cc0`: analyze clean, 1,152 passed and 1 skipped.
