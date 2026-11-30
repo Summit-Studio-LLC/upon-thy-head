@@ -6,6 +6,8 @@ Kept so nothing said in conversation is lost. Newest decisions first. Dates are 
 
 ### 2026-11-30
 
+- **Android 1.1.0 (build 17) passed Google's review.** Seen in Play Console on 2026-11-30: submission 1 (sent 2026-11-24 9:27 am) shows "Ready to publish", and Publishing overview holds the 15 changes under "Changes ready to publish". Managed publishing is on, so nothing is live until someone presses "Publish 15 changes". It has not been pressed.
+
 - **iPhone and iPad 1.2 (build 18) is submitted to Apple (Noah: "Looks good to me, let's push it for distribution").** Done through Apple's API on 2026-11-30 at 20:53 UTC. The new App Store version "1.2" has build 18 attached. Review submission `04064a06-645b-41ce-9a4d-9170687c05cb` is waiting for review.
   - **"What's New", in English and Spanish (Claude's wording, for Noah to overrule):** search leads (the magnifying glass at the top of the sky, matches grouped by blessing, small typing mistakes allowed, related words in both languages, all on the device). Then four lines on the other changes since 1.1: a recording is kept until its words are saved; polish keeps numbers, names and Spanish ordinals; less shows while locked; fixes to sending and receiving. es-MX and es-ES share the Spanish text.
   - **Release: automatically after approval (Claude's choice).** Noah's "push it for distribution" was taken as the word to release, so 1.2 does not wait as 1.0 and 1.1 did. To hold it instead, set the version to manual release in App Store Connect before Apple approves it.
