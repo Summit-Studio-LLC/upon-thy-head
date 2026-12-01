@@ -6,6 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { type Answer, type Deps, LIMITS, Limiter, create, read, status, stop, sweep } from "../lib/links/service.ts";
 import { FileStore, MemoryStore, PostgresStore, type Store } from "../lib/links/store.ts";
+import { bodyOf } from "../app/api/b/http.ts";
 
 const START = Date.UTC(2026, 10, 16, 18, 3, 22, 500);
 const DAY = "2026-11-16";
@@ -73,4 +74,17 @@ test("an expired copy is gone even when erasing it fails", async () => {
   const id = "A".repeat(22);
   assert.deepEqual([(await read(d, { id, client: "a" })).status, error(await read(d, { id, client: "a" }))], [410, "gone"]);
   assert.equal(error(await stop(d, { id, authorization: `Bearer ${"B".repeat(43)}`, client: "a" })), "gone");
+});
+
+test("a body cut off mid-stream is read as empty, which create refuses, never thrown", async () => {
+  const cut = new ReadableStream<Uint8Array>({
+    start(c) {
+      c.enqueue(locked(100));
+      c.error(new Error("connection reset"));
+    },
+  });
+  const body = await bodyOf(new Request("http://localhost/api/b", { method: "POST", body: cut, duplex: "half" } as RequestInit));
+  assert.deepEqual(body, new Uint8Array());
+  const refused = await create(deps(new MemoryStore()), { contentType: OCTETS, body, client: "a" });
+  assert.deepEqual([refused.status, error(refused)], [400, "too_small"]);
 });

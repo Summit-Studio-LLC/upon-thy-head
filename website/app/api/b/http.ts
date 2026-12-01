@@ -154,15 +154,21 @@ export async function bodyOf(request: Request, cap: number = LIMITS.maxBytes): P
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.length;
-    if (size > cap) {
-      await reader.cancel().catch(() => {});
-      return "too_big";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > cap) {
+        await reader.cancel().catch(() => {});
+        return "too_big";
+      }
+      chunks.push(value);
     }
-    chunks.push(value);
+  } catch {
+    // The sender went away mid-body. Half a body is no request: it is answered as an empty one,
+    // which every route refuses, rather than thrown up to the framework to log.
+    return new Uint8Array();
   }
   const out = new Uint8Array(size);
   let at = 0;
