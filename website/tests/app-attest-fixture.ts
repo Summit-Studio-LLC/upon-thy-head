@@ -50,6 +50,8 @@ export type AttestOverrides = {
   nonceFor?: string;
   /** openssl curve name. Default prime256v1. secp384r1 makes a leaf verifyAppAttest must refuse. */
   curve?: string;
+  /** Marks the leaf as a CA, which Apple's leaf never is. */
+  leafIsCa?: boolean;
 };
 
 export type AssertionOverrides = {
@@ -120,7 +122,7 @@ export function appAttestFixture(parent = os.tmpdir()) {
     const authData = Buffer.concat(authParts);
     const nonce = sha(authData, sha(o.nonceFor ?? challengeText));
     ssl("req", "-new", "-key", `leaf${n}.key`, "-subj", `/CN=leaf ${n}`, "-out", `leaf${n}.csr`);
-    writeFileSync(path.join(dir, `leaf${n}.ext`), `1.2.840.113635.100.8.2=DER:3024A1220420${nonce.toString("hex")}\n`);
+    writeFileSync(path.join(dir, `leaf${n}.ext`), `1.2.840.113635.100.8.2=DER:3024A1220420${nonce.toString("hex")}\n${o.leafIsCa ? "basicConstraints=critical,CA:TRUE\n" : ""}`);
     ssl("x509", "-req", "-in", `leaf${n}.csr`, "-CA", "middle.pem", "-CAkey", "middle.key", "-CAcreateserial", "-days", "30", "-extfile", `leaf${n}.ext`, "-out", `leaf${n}.pem`);
     const attestation = cborOf({ fmt: "apple-appattest", attStmt: { x5c: [derOf(`leaf${n}.pem`), middleDer], receipt: Uint8Array.from(Buffer.from("receipt!")) }, authData });
     const assertion = (binding: string, a: AssertionOverrides = {}) => {

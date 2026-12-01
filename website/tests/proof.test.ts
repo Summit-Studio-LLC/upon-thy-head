@@ -120,6 +120,10 @@ test("App Attest: each check refuses what it should", () => {
   const good = attest(c);
   assert.equal(check(good, { root: otherRootPem }), "chain", "another root");
   assert.equal(check(good, { now: now + 40 * 86400000 }), "chain", "out of date");
+  // `now` is a minute ahead of the clock (soon()); the leaf was made at the clock's second
+  assert.equal(check(good, { now: now - 60000 - 30000 }), "ok", "the server's clock half a minute behind Apple's");
+  assert.equal(check(good, { now: now - 60000 - 3 * 60000 }), "chain", "not yet valid, past the minute's grace");
+  assert.equal(check(attest(c, { leafIsCa: true })), "chain", "the leaf is a CA");
   assert.equal(check(good, { challenge: makeChallenge(SECRET, now).challenge }), "nonce", "another challenge");
   assert.equal(check(attest(c, { nonceFor: "something else" })), "nonce", "nonce over something else");
   assert.equal(check({ ...good, keyId: Buffer.alloc(32, 7).toString("base64") }), "key", "another key id");

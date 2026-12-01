@@ -319,6 +319,9 @@ function p256SigningKey(point: Uint8Array) {
   }
 }
 
+/** How far ahead of this server's clock a certificate's start may be. */
+const CLOCK_SKEW_MS = 60_000;
+
 export type Verdict = { ok: true; what: string } | { ok: false; reason: string };
 
 /** A verified attestation also returns the leaf public key, uncompressed. */
@@ -360,9 +363,11 @@ export function verifyAppAttest(input: {
   } catch {
     return fail("chain");
   }
-  const inDate = (c: X509Certificate) => Date.parse(c.validFrom) <= input.now && input.now <= Date.parse(c.validTo);
+  // Apple makes the leaf at the moment of attesting, so a server clock a little behind Apple's
+  // would otherwise see it as not yet valid: a minute's grace on every start date.
+  const inDate = (c: X509Certificate) => Date.parse(c.validFrom) <= input.now + CLOCK_SKEW_MS && input.now <= Date.parse(c.validTo);
   if (
-    !middle.ca ||
+    leaf.ca || !middle.ca ||
     !leaf.checkIssued(middle) || !leaf.verify(middle.publicKey) ||
     !middle.checkIssued(root) || !middle.verify(root.publicKey) ||
     ![leaf, middle, root].every(inDate)
