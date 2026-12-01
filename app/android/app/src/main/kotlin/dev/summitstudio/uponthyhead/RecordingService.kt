@@ -40,20 +40,26 @@ class RecordingService : Service() {
         @Volatile var running = false
             private set
 
+        /** A stop asked for before the service had come up: it stops itself as it does (PR #3). */
+        @Volatile private var wantStop = false
+
         /** Begin. */
         fun start(context: Context) {
+            wantStop = false
             context.startForegroundService(Intent(context, RecordingService::class.java))
         }
 
-        /** Amen or Discard. */
+        /** Amen or Discard. Not stopService before the service is up: Android ends an app whose
+         *  foreground service was stopped before it reached the foreground. */
         fun stop(context: Context) {
-            context.stopService(Intent(context, RecordingService::class.java))
+            wantStop = true
+            if (running) runCatching { context.stopService(Intent(context, RecordingService::class.java)) }
         }
 
         /** The clock in the notification, again: after a pause it carries on from the time recorded. */
         fun refresh(context: Context, paused: Boolean) {
+            if (!running || wantStop || SpeechChannel.recorder?.recording != true) return
             val m = context.getSystemService(NotificationManager::class.java)
-            if (SpeechChannel.recorder?.recording != true) return
             m.notify(ID, notification(context, paused))
         }
 
@@ -114,19 +120,29 @@ class RecordingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         try {
+            // first, always: Android requires it within seconds of the start, even if a stop came
             startForeground(ID, notification(this, false), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-            running = true
-            if (wake == null) {
-                wake = getSystemService(PowerManager::class.java)
-                    .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "uponthyhead:recording")
-                    .apply { acquire(4 * 60 * 60 * 1000L) } // a ceiling, never reached by a blessing
-            }
-            if (debuggable()) Log.i(TAG, "recording: service in the foreground")
         } catch (e: Exception) {
             // the recording itself goes on while the app is on screen; only the locked part is lost
             Log.e(TAG, "recording: the service could not start: $e")
+            running = false
             stopSelf()
+            return START_NOT_STICKY
         }
+        // Amen or Discard came before the service was up (or the recording is already over)
+        if (wantStop || SpeechChannel.recorder?.recording != true) {
+            running = false
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        running = true
+        if (wake == null) {
+            wake = getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "uponthyhead:recording")
+                .apply { acquire(4 * 60 * 60 * 1000L) } // a ceiling, never reached by a blessing
+        }
+        if (debuggable()) Log.i(TAG, "recording: service in the foreground")
         // never restarted by the system after a kill: the recording is recovered at the next launch
         return START_NOT_STICKY
     }
