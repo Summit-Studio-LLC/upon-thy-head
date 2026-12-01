@@ -4,6 +4,23 @@ Kept so nothing said in conversation is lost. Newest decisions first. Dates are 
 
 ## Decisions
 
+### 2026-12-01
+
+- **Everything pushed and released (Noah: "merge it in, get everything done, and clean up our slate so that everything is pushed and out in production").**
+  - **GitHub:** `master` is pushed and matches `origin/master`. The push deployed the website.
+  - **Website:** the push's last commit did not touch `website/`, and Vercel's ignored-build step (`git diff --quiet HEAD^ HEAD -- .`) cancelled that build. A website commit then deployed it all, including PR #1's link-service hardening.
+    - *Claude's choice, open to change:* a "Get it on Google Play" button now sits beside the App Store's on the home page (`9ee4caa`). The description and the Free card say "on iPhone, iPad and Android", and `stores.js` holds the Play address, so a shared blessing opened on an Android phone offers Google Play.
+    - A flaky test was fixed (`248a246`): the file-store fault test failed about 1 run in 3 because create's late tallies refilled the folder it was erasing. It now retries the erase, and passed 8 runs of 8.
+  - **PRs #1, #2 and #3 are closed.** Each has a thank-you comment from Noah's account listing what was taken (with commits), what was already on master and what was left out. Noah's personal account lacks rights to close PRs in the repo, so the Summit-Studio-Dot-Dev account closed them.
+  - **Android 1.2 (build 18) is published.** Noah pressed Publish after Google approved it.
+  - **iPhone 1.2 is live.** Apple approved it on 2026-11-30 and it released itself.
+  - **Version 1.3.0 (build 19), OsintOwl's work with the voice glow and Android locked playback (`013f90d`):**
+    - **iPhone:** built and uploaded with `tool/testflight.sh --upload`. App Store version 1.3 was created with build 19 and its What's New (en-US, es-MX, es-ES; the glow, headphones pausing, a copied link staying local, smaller fixes). It was submitted to review and releases automatically on approval.
+    - **Android:** the bundle was made with `tool/play_bundle.sh` and released to production as "19 (1.3.0)" (full rollout, no devices lost). Notes are in en-US, es-419, es-ES and es-US: locked listening, the glow, smaller fixes. It is sent to Google's review; managed publishing holds it after approval until someone presses Publish.
+    - **Play's foreground-service declaration:** media playback is now declared, with the film `https://uponthyhead.app/play/listening-locked.mp4` (`website/public/play/`, cut from the PR #3 emulator film). The microphone declaration ("background audio input", `recording-locked.mp4`) from 1.1 still stands.
+    - A fresh locked-recording film was made for the declaration but not needed: `design/sim/play/play-fgs-microphone.mp4` (git-ignored). The words written after Amen include a paragraph fed in only while the phone was locked.
+  - **The 1.3 release notes are Claude's wording, for Noah to overrule.** They are kept in the stores.
+
 ### 2026-11-30
 
 - **A link copied on iPhone stays on the phone (Claude's choice, following up PR #2's idea; open to change).** The link holds its key, and until now iOS copied it as plain text that Universal Clipboard syncs to the person's other devices. `Share.swift` gains a `copy` method that writes the link local only, and `share_sheet.dart` now calls it on both platforms (Android already marked it sensitive), falling back to the plain clipboard if the channel is missing. Unlike PR #2, there is no 2-minute expiry: Android sets none, and pasting can take longer. Proven: `flutter build ios --simulator` builds, and analyze is clean. Not proven: on a phone, that the link stays off a Mac's clipboard.
