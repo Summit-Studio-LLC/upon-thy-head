@@ -95,6 +95,7 @@ export default function Page() {
           <Reveal load={1500} wrap className="action">
             <>
               <PressLink href={c.download.url}>{c.download.label}</PressLink>
+              <PressLink href={c.play.url}>{c.play.label}</PressLink>
               <span className="action-note">{c.hero.note}</span>
             </>
           </Reveal>
@@ -267,6 +268,7 @@ export default function Page() {
             <Reveal order={2} wrap className="action">
               <>
                 <PressLink href={c.download.url}>{c.download.label}</PressLink>
+                <PressLink href={c.play.url}>{c.play.label}</PressLink>
                 <span className="action-note">{c.close.note}</span>
               </>
             </Reveal>

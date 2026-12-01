@@ -5,10 +5,12 @@ export const en = {
   // The App Store page. While `url` is empty the app is not in a store yet: the button is plain
   // words, not a link. When it is, put the address here and set the label to "Download on the App Store".
   download: { label: "Download on the App Store", url: "https://apps.apple.com/app/id6836352663" },
+  // The Google Play page, beside it (on Google Play since 2026-11-30).
+  play: { label: "Get it on Google Play", url: "https://play.google.com/store/apps/details?id=dev.summitstudio.uponthyhead" },
   meta: {
     title: "Upon Thy Head",
     description:
-      "Record a priesthood blessing and keep its words, for yourself and for your children. Everything stays on your phone. Free, on iPhone and iPad, and coming soon to Android.",
+      "Record a priesthood blessing and keep its words, for yourself and for your children. Everything stays on your phone. Free, on iPhone, iPad and Android.",
   },
   hero: {
     name: "Upon Thy Head",
@@ -99,7 +101,7 @@ export const en = {
       },
       {
         title: "Free.",
-        body: "No ads and no account. In English and Spanish, on iPhone and iPad, and coming soon to Android.",
+        body: "No ads and no account. In English and Spanish, on iPhone, iPad and Android.",
       },
     ],
   },
