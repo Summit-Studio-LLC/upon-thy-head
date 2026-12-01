@@ -94,7 +94,9 @@ Opening, in this order (the error names are the ones in `protocol-vectors.json`)
 2. Fewer than 31 or more than 524,288 bytes, or byte 0 is `0x00`: `damaged`.
 3. Byte 0 is greater than `0x01`: `newer`.
 4. AES-GCM does not authenticate (wrong key, any byte changed, cut short): `locked`.
-5. The plaintext is not a valid record: `record`, or `newer` if its `version` is above 2.
+5. The plaintext is not a valid blessing or ring record: `record`, or `newer` if its `version` is
+   higher than this reader knows (above 2 for a single blessing, above 3 for a `"kind": "ring"`
+   record).
 
 ## 4. The service
 
@@ -267,8 +269,10 @@ counts only. It is sent after the link's answer has gone, and a failure to send 
 
 For each link, exactly three things: the locked bytes, the expiry, and the SHA-256 of the stop
 token. Nothing else: no address, no device, no account, no time of reading, no count of reads.
-The copy is erased when it is stopped, when it is asked for after its expiry, by the store itself
-at the moment of expiry, and by a clean-up that runs once a day.
+The copy is erased when it is stopped, when it is asked for after its expiry, and by the clean-up
+(`/api/sweep`) that runs once a day. Upstash Redis also erases a key at the moment of expiry; Neon
+Postgres, the store in use, does not, so an expired copy nobody asks for waits there, never served,
+until that day's clean-up.
 
 Per UTC day it also keeps two totals for everyone together (how many links, how many bytes), to
 enforce the day's budget, and the named counts listed under `GET /api/status`. They carry no
