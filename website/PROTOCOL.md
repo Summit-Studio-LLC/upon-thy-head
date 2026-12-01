@@ -57,9 +57,8 @@ one whose date is known only to the month or the year; the page shows "August 19
 - The words shown are the spoken words with each change whose `kept` is true applied in order
   (`applyChanges` in `app/lib/polish/change.dart`).
 
-One thing to settle in the app: `docs/blessing-file.md` lists the change kinds as
-`filler, repeat, restart, grammar, punctuation`, and `app/lib/polish/change.dart` has `reworded`
-where the document has `restart`. The page accepts all six.
+Change `kind` may be `reworded` (as `app/lib/polish/change.dart` writes) or `restart`, alongside
+`filler`, `repeat`, `grammar` and `punctuation`; a reader accepts all six.
 
 ## 3. The locked copy
 

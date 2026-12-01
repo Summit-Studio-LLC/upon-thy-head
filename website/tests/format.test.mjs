@@ -111,6 +111,20 @@ test("refuses a precision or entered that is not one of the known ones", async (
   assert.equal(await code(() => readRecord(v2Record({ entered: "yes" }))), "record");
 });
 
+test("a month or a year written by an older app at its light opens early in that month or year; a later one does not", async () => {
+  // an older app wrote "2026" at July 2, noon local, and "January 2026" at the 15th, even when ahead
+  const jan10 = new Date("2026-01-10T18:00:00Z");
+  assert.equal(readRecord(v2Record({ precision: "year", entered: true, given: "2026-07-02T19:00Z", offset: -420 }), jan10).precision, "year");
+  assert.equal(await code(() => readRecord(v2Record({ precision: "year", entered: true, given: "2027-07-02T19:00Z", offset: -420 }), jan10)), "record");
+  const jan1 = new Date("2026-01-01T18:00:00Z");
+  assert.equal(readRecord(v2Record({ precision: "month", entered: true, given: "2026-01-15T19:00Z", offset: -420 }), jan1).precision, "month");
+  const nov1 = new Date("2026-11-01T18:00:00Z");
+  assert.equal(readRecord(v2Record({ precision: "month", entered: true, given: "2026-11-15T19:00Z", offset: -420 }), nov1).precision, "month");
+  assert.equal(await code(() => readRecord(v2Record({ precision: "month", entered: true, given: "2026-02-15T19:00Z", offset: -420 }), jan10)), "record");
+  // a known day still has to be within two days
+  assert.equal(await code(() => readRecord(v2Record({ precision: "day", entered: true, given: "2026-01-15T19:00Z", offset: -420 }), jan10)), "record");
+});
+
 test("entered words: each line break ends a paragraph; a recording's only a blank line", () => {
   assert.deepEqual(paragraphs("One.\nTwo.\n\nThree.", true), ["One.", "Two.", "Three."]);
   assert.deepEqual(paragraphs("One.\nTwo.\n\nThree."), ["One.\nTwo.", "Three."]);
