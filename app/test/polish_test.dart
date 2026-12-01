@@ -246,6 +246,47 @@ void main() {
       expect(b.changes[1].kept, isFalse);
     });
   });
+
+  // From PR #3 (OsintOwl): a filler beside a paragraph break or a quote takes neither with it.
+  group('paragraph breaks and quotes around fillers', () {
+    const rules = PolishRules();
+    test('a filler alone before a blank line keeps the paragraph break', () {
+      const first = 'First paragraph. Um.\n\nSecond paragraph.';
+      final c1 = rules.find(first, 'en');
+      expect(c1, hasLength(1));
+      expect(c1.single.was, 'Um.');
+      expect(applyChanges(first, c1), contains('\n\n'));
+
+      const start = 'Um.\n\nSecond paragraph.';
+      final c2 = rules.find(start, 'en');
+      expect(c2, hasLength(1));
+      expect(c2.single.was, 'Um.');
+      expect(applyChanges(start, c2), '\n\nSecond paragraph.');
+
+      const spanish = 'Eh.\n\nSegundo párrafo.';
+      final c3 = rules.find(spanish, 'es');
+      expect(c3, hasLength(1));
+      expect(c3.single.was, 'Eh.');
+      expect(applyChanges(spanish, c3), '\n\nSegundo párrafo.');
+    });
+
+    test('an unpaired quote next to a filler is never taken', () {
+      const closing = '“I bless you. Um.” Next.';
+      final c1 = rules.find(closing, 'en');
+      expect(applyChanges(closing, c1), contains('”'));
+      expect(applyChanges(closing, c1), contains('“'));
+
+      const opening = 'Um, “your strength” will return.';
+      final c2 = rules.find(opening, 'en');
+      expect(applyChanges(opening, c2), '“your strength” will return.');
+
+      // a closing quote between the word before and the filler stays too (added here, not in the PR)
+      const after = 'He said “peace,” um. Strength will come.';
+      final c3 = rules.find(after, 'en');
+      expect(c3, hasLength(1));
+      expect(applyChanges(after, c3), contains('“peace,”'));
+    });
+  });
 }
 
 Blessing _blessing(String spoken, String lang) => Blessing(
