@@ -75,7 +75,7 @@ enum ShareChannel {
       do {
         let doc = SharedPdf(args)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let url = folder.appendingPathComponent(doc.fileName)
+        let url = folder.appendingPathComponent(fileName(doc.fileName, or: "Blessing.pdf"))
         try doc.write(to: url)
         present(ShareItem(item: url, subject: doc.title), result)
       } catch {
@@ -91,7 +91,7 @@ enum ShareChannel {
         let name = (args["fileName"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Blessing.blessing"
         guard let bytes = args["bytes"] as? FlutterStandardTypedData else { throw NSError(domain: "share", code: 2) }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let url = folder.appendingPathComponent((name as NSString).lastPathComponent)
+        let url = folder.appendingPathComponent(fileName(name, or: "Blessing.blessing"))
         try bytes.data.write(to: url, options: [.atomic, .completeFileProtection])
         present(ShareItem(item: url, subject: args["title"] as? String ?? ""), result)
       } catch {
@@ -131,6 +131,13 @@ enum ShareChannel {
     default:
       result(FlutterMethodNotImplemented)
     }
+  }
+
+  /// A name for a file in the share folder: only its last part, so nothing is written outside the
+  /// folder (where `clean` would never remove it), and never "." or "..".
+  static func fileName(_ name: String, or fallback: String) -> String {
+    let last = (name as NSString).lastPathComponent
+    return last.isEmpty || last == "." || last == ".." || last == "/" ? fallback : last
   }
 
   static func present(_ item: ShareItem, _ result: @escaping FlutterResult) {
