@@ -730,8 +730,24 @@ class SqliteBlessingStore implements BlessingStore {
     // told only by its code if it fails: SQLite's own error names the blessing's id (rule 2)
     _quietly(() => _db.execute('DELETE FROM blessings WHERE id = ?', [id]));
     _forgetDeleted();
-    if (rows.isNotEmpty) await _deleteFile(rows.first['audio'] as String);
+    if (rows.isNotEmpty) {
+      await _deleteFile(rows.first['audio'] as String);
+      _deleteWordsPlace(rows.first['audio'] as String);
+    }
     await _deleteParts(id);
+  }
+
+  /// Android keeps the words written so far from a recording beside the audio folder, as
+  /// `words/<audio>.json` (record/android_words.dart): a blessing deleted mid-writing takes them
+  /// now, not at the next launch's tidy.
+  void _deleteWordsPlace(String audio) {
+    if (audio.isEmpty || audioDir == null || p.basename(audio) != audio) return;
+    for (final suffix in ['.json', '.json.tmp']) {
+      try {
+        final f = File(p.join(p.dirname(audioDir!), 'words', '$audio$suffix'));
+        if (f.existsSync()) f.deleteSync();
+      } on FileSystemException catch (_) {}
+    }
   }
 
   /// The search index merged into one, so the words of a blessing just deleted leave its pages now

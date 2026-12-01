@@ -178,9 +178,14 @@ void main() {
     expect((await s.get('a'))!.rawText, 'raw, um, a');
     expect(s.audioPath((await s.get('a'))!), isNull);
 
-    // deleting a blessing deletes its recording
+    // deleting a blessing deletes its recording, and the words Android had written of it so far
+    // (PR #3)
+    final words = Directory('${dir.path}/words')..createSync();
+    File('${words.path}/b.m4a.json').writeAsStringSync('{"pieces":[]}');
+    File('${words.path}/b.m4a.json.tmp').writeAsStringSync('{"pieces":[');
     await s.delete('b');
     expect(File('${audio.path}/b.m4a').existsSync(), isFalse);
+    expect(words.listSync(), isEmpty);
 
     // a name that is not a plain file name in the folder is never deleted
     final outside = File('${dir.path}/keep.m4a')..writeAsBytesSync([7]);
