@@ -65,13 +65,14 @@
             </intent-filter>
             <!-- A blessing file (ShareChannel.incoming), as narrowly as still catches one sent by
                  Gmail and WhatsApp. 1: its own type, from anywhere (this app's files, an iPhone's,
-                 Files). -->
+                 Files). Content addresses only, never file:// (PR #3): no app can hand one to
+                 another since Android 7, and one naming this app's own folder would be read with
+                 this app's own access. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="content"/>
-                <data android:scheme="file"/>
                 <data android:mimeType="application/vnd.uponthyhead.blessing"/>
             </intent-filter>
             <!-- 2: "unknown binary file" from a content address, which is how Gmail can hand over an
@@ -94,7 +95,6 @@
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:scheme="content"/>
-                <data android:scheme="file"/>
                 <data android:host="*"/>
                 <data android:pathSuffix=".blessing"/>
             </intent-filter>

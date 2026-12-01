@@ -249,10 +249,11 @@ object ShareChannel {
         }
         if (i == null) return false
         val uri: Uri = when (i.action) {
-            Intent.ACTION_VIEW -> i.data?.takeIf { it.scheme == "content" || it.scheme == "file" }
+            Intent.ACTION_VIEW -> i.data
             Intent.ACTION_SEND -> @Suppress("DEPRECATION") (i.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri)
             else -> null
-        } ?: return false
+        }?.takeIf { it.scheme == "content" } // never file://, which would be read with this app's own access (PR #3)
+            ?: return false
         val cr = a.contentResolver
         Thread {
             val item: Map<String, Any?> = try {

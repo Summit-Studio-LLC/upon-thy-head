@@ -596,7 +596,8 @@ class Run:
         cases = {
             'its own type (content)': ("-a android.intent.action.VIEW -d content://x/y -t application/vnd.uponthyhead.blessing", True),
             'octet-stream (content)': ("-a android.intent.action.VIEW -d content://x/y -t application/octet-stream", True),
-            'no type, a name ending .blessing (file)': ("-a android.intent.action.VIEW -d 'file:///sdcard/Download/A%20b.blessing'", True),
+            # never file:// (PR #3): one naming the app's own folder would be read with its own access
+            'no type, a name ending .blessing (file refused)': ("-a android.intent.action.VIEW -d 'file:///sdcard/Download/A%20b.blessing'", False),
             'no type, a name ending .blessing (content)': ("-a android.intent.action.VIEW -d 'content://p/Download/A b, March 3, 2026.blessing'", True),
             'share into the app, its own type': ("-a android.intent.action.SEND -t application/vnd.uponthyhead.blessing", True),
             'a picture': ("-a android.intent.action.VIEW -d content://x/y -t image/jpeg", False),
