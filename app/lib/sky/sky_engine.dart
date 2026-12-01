@@ -106,6 +106,17 @@ class SkyEngine extends ChangeNotifier {
   /// Engine clock when the glow's breath began; the breath restarts with each recording.
   double breathT0 = 0;
 
+  /// The voice the microphone hears now, 0 to 1 (record/session.dart's level), and the smoothed
+  /// value the recording glow draws ([voiceShown]). Setting it notifies no one: the sky's own
+  /// ticker reads it each frame (PR #3).
+  double voice = 0;
+  double voiceShown = 0;
+
+  /// A live recording paused by the system (a call): the glow dims and stills; [pausedMix] eases
+  /// it there and back.
+  bool recordingPaused = false;
+  double pausedMix = 0;
+
   /// Seconds since the sky started.
   double clock = 0;
 
@@ -180,6 +191,8 @@ class SkyEngine extends ChangeNotifier {
     _velRa = _velDec = 0;
     _free = false;
     _bump = 0;
+    voice = voiceShown = pausedMix = 0;
+    recordingPaused = false;
     for (var i = 0; i < weights.length; i++) {
       weights[i] = i == _focus ? 1 : 0;
     }
@@ -387,6 +400,12 @@ class SkyEngine extends ChangeNotifier {
     names += (_goal.names - names) * k;
     ring += (_goal.ring - ring) * k;
 
+    // the recording glow rises quickly with a voice (about 90 ms) and settles back slowly between
+    // words (about 310 ms)
+    final targetVoice = recordingPaused ? 0.0 : voice.clamp(0.0, 1.0);
+    voiceShown += (targetVoice - voiceShown) * (1 - math.exp(-dt * (targetVoice > voiceShown ? 11.0 : 3.2)));
+    pausedMix += ((recordingPaused ? 1.0 : 0.0) - pausedMix) * (1 - math.exp(-dt * 4.0));
+
     final g = _glide;
     if (g != null) {
       final u = ((clock - g.t0) / g.dur).clamp(0.0, 1.0), e = easeInOutCubic(u);
@@ -510,6 +529,18 @@ class SkyEngine extends ChangeNotifier {
     out.x = (nx * .5 + .5) * _size.width;
     out.y = (1 - (ny * .5 + .5)) * _size.height;
     out.z = z;
+  }
+
+  /// The golden recording glow's radius and strength (shaders/sky.frag's `uOrb.zw`): the slow
+  /// breath at rest, reaching a little further and brighter with [voiceShown], dimmed and stilled
+  /// while paused by a call. With [reduceMotion] the breath holds still and only the brightness
+  /// follows the voice.
+  ({double radius, double strength}) orbUniforms() {
+    final br = (reduceMotion ? .6 : breath(clock - breathT0)) * (1 - .6 * pausedMix);
+    final v = voiceShown.clamp(0.0, 1.0);
+    final radius = (.15 + .065 * br) * (1 - .18 * pausedMix) + (reduceMotion ? 0.0 : .095 * v);
+    final strength = orb * ((.50 + .32 * br) * (1 - .55 * pausedMix) + .48 * v);
+    return (radius: radius, strength: strength);
   }
 
   /// A slow breath, four seconds in and six out, as on the recording screen.

@@ -350,6 +350,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _engine.addListener(_onEngine);
+    _bindSession(_session);
     _lock.addListener(_onLock);
     _lock.api.onActive = _onActive;
     // a file made for a share sheet the app was killed under
@@ -998,6 +999,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _noticeTimer?.cancel();
     _openingTimer?.cancel();
     _perms?.dispose();
+    _unbindSession(_session);
     _session.dispose();
     if (widget.player == null) _player.dispose();
     _engine
@@ -1016,12 +1018,40 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   // ---- recording ----
 
+  // ---- the recording glow (PR #3) ----
+
+  /// The sky's glow follows the session's voice and pause. Only the engine's two values are set:
+  /// the sky's ticker draws them, and nothing is rebuilt at each reading.
+  void _syncGlow() {
+    _engine
+      ..voice = _session.level.value
+      ..recordingPaused = _session.live && _session.paused;
+  }
+
+  void _bindSession(RecordSession s) {
+    s.addListener(_syncGlow);
+    s.level.addListener(_syncGlow);
+    _syncGlow();
+  }
+
+  void _unbindSession(RecordSession s) {
+    s.removeListener(_syncGlow);
+    s.level.removeListener(_syncGlow);
+  }
+
+  /// A new session in place of the last, which is let go.
+  void _replaceSession(RecordSession next) {
+    _unbindSession(_session);
+    _session.dispose();
+    _session = next;
+    _bindSession(next);
+  }
+
   /// "New blessing": a draft given now, its light placed by the rule, and the camera turned to it.
   void _openRecord() {
     if (_stage != Stage.home || (_recoveredSheet && !_locked) || !_lock.ready) return;
     _homeFocus = _locked ? _lockedFocus : _engine.focus;
-    _session.dispose();
-    _session = RecordSession(recorder: _recorder, transcriber: _transcriber);
+    _replaceSession(RecordSession(recorder: _recorder, transcriber: _transcriber));
     _setUpSession(_session);
     // for whoever's sky is showing; locked, for the person's own until unlocked and said otherwise
     final draft = draftBlessing(DateTime.now(), place: _where?.place ?? saltLakeTemple, personId: recordingPerson(locked: _locked, ring: _ring));
@@ -2151,11 +2181,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final (settings, _) = await _speechSetup;
     if (!mounted) return;
     final phone = WidgetsBinding.instance.platformDispatcher.locale.languageCode;
-    _session.dispose();
-    final s = _session = RecordSession(recorder: _recorder, transcriber: _transcriber, practice: true)
+    final s = RecordSession(recorder: _recorder, transcriber: _transcriber, practice: true)
       ..audioDir = dir
       ..setLanguage(SpeechLanguage.fromCode(settings.language ?? SpeechLanguage.forPhone(phone).code))
       ..draft = draftBlessing(DateTime.now(), place: _where?.place ?? saltLakeTemple);
+    _replaceSession(s);
     if (firstRunFeed.isNotEmpty && _ios) {
       final feed = path.join(Directory.systemTemp.path, firstRunFeed);
       if (File(feed).existsSync()) unawaited(NativeSpeech.instance.debugFeed(feed));
@@ -2192,8 +2222,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     await _settings?.setFirstRun(state);
     if (!mounted) return;
     if (_session.practice) {
-      _session.dispose();
-      _session = RecordSession();
+      _replaceSession(RecordSession());
     }
     _perms?.dispose();
     _perms = null;

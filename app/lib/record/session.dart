@@ -101,6 +101,11 @@ class RecordSession extends ChangeNotifier {
   bool _paused = false;
   StreamSubscription<bool>? _pausedSub;
 
+  /// How loud the voice is now, 0 (silence, or paused) to 1, for the recording glow (PR #3). Its own
+  /// notifier, so the sky follows it without the screens being rebuilt at every reading.
+  final ValueNotifier<double> level = ValueNotifier(0);
+  StreamSubscription<double>? _levelSub;
+
   final Stopwatch _clock = Stopwatch();
 
   /// Seconds since Begin, not counting time paused.
@@ -151,12 +156,14 @@ class RecordSession extends ChangeNotifier {
     final attempt = ++_attempt;
     _sheet = false;
     _paused = false;
+    level.value = 0;
     _clock
       ..reset()
       ..start();
     KeepAwake.set(true);
     notifyListeners();
     _pausedSub ??= recorder.paused.listen(_onPaused);
+    _levelSub ??= recorder.level.listen(_onLevel);
     if (practice) {
       try {
         await recorder.start(_path);
@@ -221,8 +228,14 @@ class RecordSession extends ChangeNotifier {
   void _onPaused(bool on) {
     if (!live || on == _paused) return;
     _paused = on;
+    if (on) level.value = 0;
     on ? _clock.stop() : _clock.start();
     notifyListeners();
+  }
+
+  void _onLevel(double db) {
+    if (!live || _paused || _disposed) return;
+    level.value = voiceLevelFromDb(db);
   }
 
   /// The id whose recording note is on disk, until the blessing is in the store or thrown away.
@@ -252,6 +265,7 @@ class RecordSession extends ChangeNotifier {
     _state = RecordState.ready;
     _sheet = false;
     _paused = false;
+    if (!_disposed) level.value = 0;
     _clock
       ..stop()
       ..reset();
@@ -265,6 +279,7 @@ class RecordSession extends ChangeNotifier {
     _state = RecordState.ready;
     _sheet = false;
     _paused = false;
+    level.value = 0;
     _clock.stop();
     KeepAwake.set(false);
     _wordsState = WordsState.writing;
@@ -318,7 +333,9 @@ class RecordSession extends ChangeNotifier {
       KeepAwake.set(false);
     }
     _pausedSub?.cancel();
+    _levelSub?.cancel();
     _disposed = true;
+    level.dispose();
     super.dispose();
   }
 }

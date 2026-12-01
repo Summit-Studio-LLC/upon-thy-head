@@ -57,6 +57,18 @@ abstract class Recorder {
   /// True while the system has taken the microphone (a phone call); the recording so far is kept
   /// and listening starts again when it is given back.
   Stream<bool> get paused;
+
+  /// The microphone's loudness in dBFS while listening and on screen, about 16 times a second, for
+  /// the recording glow; nothing where it is not measured.
+  Stream<double> get level => const Stream.empty();
+}
+
+/// Loudness in dBFS (about -160 to 0) as 0 to 1 for the recording glow (PR #3): a quiet room at
+/// or below -50 dBFS rests at 0, and a speaking voice (about -36 to -14) lifts it smoothly.
+double voiceLevelFromDb(double db) {
+  if (!db.isFinite || db <= -50) return 0;
+  final u = ((db + 50) / 36).clamp(0.0, 1.0);
+  return u * (.35 + .65 * u);
 }
 
 /// What came back from turning a file into words.
@@ -94,7 +106,14 @@ class SilentRecorder implements Recorder {
 
   Permissions granted;
   final StreamController<bool> _paused = StreamController.broadcast();
+  final StreamController<double> _level = StreamController.broadcast();
   String? _path;
+
+  /// Tests: as if the microphone heard [db] dBFS.
+  void emitDb(double db) => _level.add(db);
+
+  /// Tests: as if the system took (true) or gave back (false) the microphone.
+  void emitPaused(bool on) => _paused.add(on);
 
   @override
   Future<Permissions> permissions() async => granted;
@@ -126,6 +145,9 @@ class SilentRecorder implements Recorder {
 
   @override
   Stream<bool> get paused => _paused.stream;
+
+  @override
+  Stream<double> get level => _level.stream;
 }
 
 /// Writes nothing.

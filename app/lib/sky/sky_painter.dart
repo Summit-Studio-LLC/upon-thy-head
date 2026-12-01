@@ -97,7 +97,7 @@ class SkyPainter extends CustomPainter {
     final w = size.width, h = size.height;
 
     // ---- the night itself ----
-    final br = e.reduceMotion ? .6 : SkyEngine.breath(e.clock - e.breathT0);
+    final orbU = e.orbUniforms();
     var i = 0;
     void f(double v) => _sky.setFloat(i++, v);
     // the order of shaders/sky.frag's packed uniforms (uP0 to uP5, then the colours)
@@ -111,7 +111,7 @@ class SkyPainter extends CustomPainter {
       e.ux, e.uy, e.uz, softMilkyWay ? u * u * (3 - 2 * u) : 0.0, // uP3
       e.tx, e.ty, assets.milkyWay.width.toDouble(), assets.milkyWay.height.toDouble(), // uP4
       assets.milkyWaySoft.width.toDouble(), assets.milkyWaySoft.height.toDouble(), 0.0, 0.0, // uP5
-      0.0, e.cy, .15 + .075 * br, e.orb * (.55 + .45 * br), // uOrb
+      0.0, e.cy, orbU.radius, orbU.strength, // uOrb
     ]) {
       f(v);
     }
