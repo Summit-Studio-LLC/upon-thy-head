@@ -164,7 +164,8 @@ class SpeechChannel(private val activity: () -> Activity?, private val context: 
                     RecordingService.start(context)
                     result.success(null)
                 } catch (e: Exception) {
-                    Log.e(TAG, "recording: could not start: $e")
+                    // the message can name the recording's file (its blessing's id): debug builds only (rule 2)
+                    Log.e(TAG, "recording: could not start: ${if (debuggable) e else e.javaClass.simpleName}")
                     RecordingService.stop(context)
                     result.error("record", e.toString(), null)
                 }
