@@ -1,3 +1,4 @@
+import java.util.Base64
 import java.util.Properties
 
 plugins {
@@ -12,6 +13,34 @@ plugins {
 val keystoreProperties = Properties()
 val keystorePropertiesFile = rootProject.file("key.properties")
 if (keystorePropertiesFile.exists()) keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
+
+// The phone check's two prepared recordings (integration_test/audio), copied in only for
+// --dart-define=PHONE_CHECK=true, and only into debug and profile builds: a release build never
+// carries them, whatever it is told, and any other build has an empty folder (PhoneCheck.kt).
+// From PR #3 (OsintOwl). A File, not a Provider: AGP refuses a Provider in sourceSets.
+val phoneCheckRoot = File(layout.buildDirectory.get().asFile, "generated/phoneCheckAssets")
+val phoneCheck = (findProperty("dart-defines") as? String).orEmpty()
+    .split(',')
+    .filter { it.isNotEmpty() }
+    .mapNotNull { runCatching { String(Base64.getDecoder().decode(it)) }.getOrNull() }
+    .any { it == "PHONE_CHECK=true" }
+val phoneCheckAudio = file("../../integration_test/audio")
+val bundlePhoneCheckAudio = tasks.register("bundlePhoneCheckAudio") {
+    val enabled = phoneCheck
+    val src = phoneCheckAudio
+    val dst = phoneCheckRoot
+    inputs.property("phoneCheck", enabled)
+    if (enabled) inputs.dir(src)
+    outputs.dir(dst)
+    doLast {
+        dst.deleteRecursively()
+        dst.mkdirs()
+        if (enabled) {
+            val out = File(dst, "phone_check").apply { mkdirs() }
+            for (name in listOf("en.m4a", "es.m4a")) File(src, name).copyTo(File(out, name), overwrite = true)
+        }
+    }
+}
 
 android {
     namespace = "dev.summitstudio.uponthyhead"
@@ -55,6 +84,8 @@ android {
 
     testOptions { unitTests.isReturnDefaultValues = true }
 
+    for (type in listOf("debug", "profile")) sourceSets.maybeCreate(type).assets.srcDir(phoneCheckRoot)
+
     buildTypes {
         release {
             // Our upload key; Google Play signs again with its own key before a phone gets the app.
@@ -78,4 +109,9 @@ dependencies {
 
 flutter {
     source = "../.."
+}
+
+tasks.named("preBuild").configure { dependsOn(bundlePhoneCheckAudio) }
+tasks.configureEach {
+    if (name.startsWith("merge") && name.endsWith("Assets")) dependsOn(bundlePhoneCheckAudio)
 }

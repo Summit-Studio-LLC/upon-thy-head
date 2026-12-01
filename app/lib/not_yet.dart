@@ -29,8 +29,4 @@ abstract final class NotYet {
   /// which has no system question (its Allow proves the lock with one unlock). The app lock, the
   /// recent-apps cover and approximate location are real on Android (tasks 11 and 12).
   static bool get android => _a;
-
-  /// Listening back with the phone locked (task 18). The review page's player works on screen;
-  /// leaving the app pauses it.
-  static bool get lockedListening => _a;
 }

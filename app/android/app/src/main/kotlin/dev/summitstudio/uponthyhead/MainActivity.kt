@@ -54,6 +54,7 @@ class MainActivity : FlutterActivity() {
         LockChannel.prompting = false
         SpeechChannel.answered(requestCode)
         LocationChannel.answered(requestCode)
+        PhoneCheck.answered(requestCode, permissions, grantResults)
         LockChannel.questionGone(this)
     }
 
@@ -148,7 +149,11 @@ class MainActivity : FlutterActivity() {
         val share = MethodChannel(m, "upon_thy_head/share")
         ShareChannel.channel = share
         share.setMethodCallHandler { call, result -> ShareChannel.handle({ this }, applicationContext, call, result) }
-        MethodChannel(m, "upon_thy_head/check").setMethodCallHandler(NotYet::check)
+        // the phone check (test builds): only an apk built with --dart-define=PHONE_CHECK=true
+        // carries its prepared recordings (build.gradle.kts); any other answers "unavailable"
+        MethodChannel(m, "upon_thy_head/check").setMethodCallHandler(
+            if (PhoneCheck.bundled(applicationContext)) PhoneCheck({ this }, applicationContext) else MethodChannel.MethodCallHandler(NotYet::check),
+        )
         // upon_thy_head/language_menu/<id> is never called here: on Android the Dart side draws the
         // language menu itself (lib/record/language_menu.dart).
     }
@@ -183,6 +188,6 @@ object NotYet {
     private fun no(result: MethodChannel.Result, what: String) =
         result.error("unavailable", "$what is not built on Android yet", null)
 
-    /** The phone check page (test builds only): an Android version is its own task. */
+    /** The phone check, in a build that did not bundle its recordings ([PhoneCheck] otherwise). */
     fun check(call: MethodCall, result: MethodChannel.Result) = no(result, "The phone check")
 }
