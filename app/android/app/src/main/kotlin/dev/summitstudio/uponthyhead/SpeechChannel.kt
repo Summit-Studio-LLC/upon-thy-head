@@ -58,6 +58,10 @@ class SpeechChannel(private val activity: () -> Activity?, private val context: 
 
         private val waiting = HashMap<Int, () -> Unit>()
 
+        /** One thread for joining and recovering recordings, for the process: a channel is made
+         *  again with each new activity, and a thread of its own each time would never end (PR #3). */
+        private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "speech-io") }
+
         /** From MainActivity.onRequestPermissionsResult. */
         fun answered(code: Int) {
             waiting.remove(code)?.invoke()
@@ -65,7 +69,6 @@ class SpeechChannel(private val activity: () -> Activity?, private val context: 
     }
 
     private val main = Handler(Looper.getMainLooper())
-    private val io = Executors.newSingleThreadExecutor()
     private val prefs = context.getSharedPreferences("permissions", Context.MODE_PRIVATE)
 
     /** Release logs say nothing of when or how long a blessing was recorded. */
