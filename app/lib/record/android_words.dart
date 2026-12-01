@@ -248,6 +248,20 @@ class NativeWordsEngine implements WordsEngine {
   Future<void> release() => _channel.invokeMethod<void>('release');
 }
 
+/// `--dart-define=WORDS_TRACE=true` in a debug build (tool/android_words.sh): each piece and the
+/// finished words go to the log and to `words_text/` for the test runner. Off in every other build,
+/// a debug one too, so the spoken words never reach logcat or a plain file (rule 2).
+const _traceWords = kDebugMode && bool.fromEnvironment('WORDS_TRACE');
+
+/// One recording being written: its turn's priority (raised when it is asked for again) and the
+/// one answer every caller asking for it shares.
+class _Job {
+  _Job(this.priority, this.language);
+  int priority;
+  final SpeechLanguage language;
+  late final Future<Transcript> future;
+}
+
 /// Writes the words of Android recordings, one piece at a time, and keeps its place.
 class AndroidWords implements Transcriber {
   AndroidWords({WordsEngine? engine, this._folder}) : _engine = engine ?? const NativeWordsEngine();
@@ -273,12 +287,16 @@ class AndroidWords implements Transcriber {
 
   // ---- one piece at a time, the latest asked for first ----
 
-  /// Each waiting turn, with the number of the recording it is for (later asked, higher).
-  final List<(int, Completer<void>)> _waiting = [];
+  /// Each waiting turn, with the job it is for (later asked, higher priority).
+  final List<(_Job, Completer<void>)> _waiting = [];
+
+  /// The recording being written now or waiting, by its path: asked for again, it is not written
+  /// twice at once.
+  final Map<String, _Job> _inFlight = {};
   bool _busy = false;
   int _jobs = 0, _asked = 0;
 
-  Future<void> _turn(int job) {
+  Future<void> _turn(_Job job) {
     if (!_busy) {
       _busy = true;
       return Future.value();
@@ -298,26 +316,52 @@ class AndroidWords implements Transcriber {
     // time, oldest first)
     var best = 0;
     for (var i = 1; i < _waiting.length; i++) {
-      if (_waiting[i].$1 > _waiting[best].$1) best = i;
+      if (_waiting[i].$1.priority > _waiting[best].$1.priority) best = i;
     }
     _waiting.removeAt(best).$2.complete();
   }
 
   @override
   Future<Transcript> transcribe(String path, SpeechLanguage language) async {
+    // the same recording already under way: it goes first now, and its words answer both; in
+    // another language, it finishes and this one follows
+    while (_inFlight.containsKey(path)) {
+      final active = _inFlight[path]!;
+      active.priority = ++_asked;
+      if (active.language == language) return active.future;
+      try {
+        await active.future;
+      } catch (_) {}
+    }
+    final job = _Job(++_asked, language);
+    _inFlight[path] = job;
+    return job.future = _run(path, language, job);
+  }
+
+  Future<Transcript> _run(String path, SpeechLanguage language, _Job job) async {
     _jobs++;
-    final job = ++_asked;
+    var held = false;
     try {
-      return await _write(path, language, job);
+      final sw = Stopwatch()..start();
+      // the engine is held for the whole recording, given up between pieces only to a newer one
+      await _turn(job);
+      held = true;
+      final dir = await _dir();
+      final place = _placeFile(dir, path);
+      return await _writeHolding(path, language, job, dir, place, sw);
     } on WordsCannot catch (e) {
       return e.code == 'unavailable' ? const Transcript.unavailable() : const Transcript.later();
     } finally {
       _jobs--;
+      if (identical(_inFlight[path], job)) _inFlight.remove(path);
       _clear(path);
-      if (_jobs == 0) {
-        try {
-          await _engine.release();
-        } catch (_) {}
+      if (held) {
+        if (_jobs == 0 && _waiting.isEmpty) {
+          try {
+            await _engine.release();
+          } catch (_) {}
+        }
+        _done();
       }
     }
   }
@@ -327,27 +371,14 @@ class AndroidWords implements Transcriber {
     progress.value = {...progress.value}..remove(path);
   }
 
-  Future<Transcript> _write(String path, SpeechLanguage language, int job) async {
-    final sw = Stopwatch()..start();
-    final dir = await _dir();
-    final place = _placeFile(dir, path);
-    // the engine is held for the whole recording, given up between pieces only to a newer one
-    await _turn(job);
-    try {
-      return await _writeHolding(path, language, job, dir, place, sw);
-    } finally {
-      _done();
-    }
-  }
-
   /// A newer recording is waiting: let it go first, then carry on.
-  Future<void> _yield(int job) async {
-    if (!_waiting.any((w) => w.$1 > job)) return;
+  Future<void> _yield(_Job job) async {
+    if (!_waiting.any((w) => w.$1.priority > job.priority)) return;
     _done();
     await _turn(job);
   }
 
-  Future<Transcript> _writeHolding(String path, SpeechLanguage language, int job, String dir, File place, Stopwatch sw) async {
+  Future<Transcript> _writeHolding(String path, SpeechLanguage language, _Job job, String dir, File place, Stopwatch sw) async {
     final prep = await _engine.prepare(path, language.code);
     // its place, if the app was closed in the middle of it
     final pieces = <WordsPiece>[];
@@ -355,7 +386,9 @@ class AndroidWords implements Transcriber {
       if (place.existsSync()) {
         final j = jsonDecode(await place.readAsString()) as Map<String, Object?>;
         if (j['language'] == language.code && j['count'] == prep.stretches.length) {
-          pieces.addAll([for (final x in (j['pieces'] as List)) WordsPiece.fromJson((x as Map).cast<String, Object?>())]);
+          // never more pieces than the recording has stretches (a place from some other writing)
+          final kept = [for (final x in (j['pieces'] as List)) WordsPiece.fromJson((x as Map).cast<String, Object?>())];
+          if (kept.length <= prep.stretches.length) pieces.addAll(kept);
         }
       }
     } catch (e) {
@@ -393,7 +426,7 @@ class AndroidWords implements Transcriber {
         }
       }
       pieces.add(WordsPiece(start: s0, end: s1, text: text, mark: mark));
-      if (kDebugMode) debugPrint('words: piece ${i + 1}/${prep.stretches.length} ${s0.toStringAsFixed(2)}-${s1.toStringAsFixed(2)} ${jsonEncode(text)}');
+      if (_traceWords) debugPrint('words: piece ${i + 1}/${prep.stretches.length} ${s0.toStringAsFixed(2)}-${s1.toStringAsFixed(2)} ${jsonEncode(text)}');
       await _keep(dir, place, language, prep.stretches.length, pieces);
       show();
     }
@@ -407,7 +440,7 @@ class AndroidWords implements Transcriber {
           '(${resumed > 0 ? 'carried on from ${resumed + 1}, ' : ''}$retried read again, $marked left out) in ${sw.elapsedMilliseconds} ms');
     }
     // tests compare the final words of an interrupted writing with an uninterrupted one
-    if (kDebugMode) {
+    if (_traceWords) {
       debugPrint('words: text ${p.basename(path)} ${jsonEncode(text)}');
       // the log cuts long lines, so the whole text goes to a file too (tool/android_words.py)
       try {

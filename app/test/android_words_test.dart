@@ -256,6 +256,23 @@ void main() {
           reason: 'the piece under way finishes; then the new one whole; then the old one carries on');
       expect(finished, ['new', 'old']);
     });
+
+    // From PR #3 (OsintOwl)
+    test('the same recording asked for twice at once is written once, and both have its words', () async {
+      final dir = await Directory.systemTemp.createTemp('words');
+      addTearDown(() => dir.delete(recursive: true));
+      final engine = FakeEngine([(1, 3), (5, 7)], {1: ['I bless you.'], 5: ['Amen.']})..gate = Completer();
+      final w = AndroidWords(engine: engine, folder: () async => dir.path);
+      final f1 = w.transcribe('${dir.path}/same.m4a', SpeechLanguage.english);
+      final f2 = w.transcribe('${dir.path}/same.m4a', SpeechLanguage.english);
+      await pumpUntil(() => engine.asked.isNotEmpty);
+      engine.gate!.complete();
+      final results = await Future.wait([f1, f2]);
+      expect(results[0].text, 'I bless you.\n\nAmen.');
+      expect(results[1].text, results[0].text);
+      expect(engine.prepared, 1, reason: 'prepared and read once, not raced twice');
+      expect(engine.asked, hasLength(2));
+    });
   });
 
   group('recordings waiting for the model', () {
