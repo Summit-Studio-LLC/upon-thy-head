@@ -68,8 +68,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onStop() {
-        // listening back is for the screen only, for now (docs/android-plan.md task 18)
-        PlayerChannel.current?.pauseForBackground()
+        // listening back goes on with the screen locked or the app out of sight (PlaybackService)
         // out of sight: the time is noted for the lock, and with the lock on the plain ground covers the app
         LockChannel.left(this)
         super.onStop()

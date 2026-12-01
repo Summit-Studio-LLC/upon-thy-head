@@ -3,6 +3,8 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
+    <!-- Listening back with the screen locked (PlaybackService.kt). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <!-- Optional: the recording's notification; recording works without it. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
@@ -108,6 +110,11 @@
             android:name=".RecordingService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+        <!-- Keeps review playback going with the screen locked; started only while playing. -->
+        <service
+            android:name=".PlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
         <!-- The PDF and .blessing files the app shares, read only, by grant (BlessingFiles.kt). -->
         <provider
             android:name=".BlessingFiles"
