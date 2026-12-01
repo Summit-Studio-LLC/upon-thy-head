@@ -160,6 +160,7 @@ class RecordSession extends ChangeNotifier {
     if (practice) {
       try {
         await recorder.start(_path);
+        if (await _startedTooLate()) return;
         _heard(attempt);
       } catch (e) {
         debugPrint(kDebugMode ? 'record: could not start the practice: $e' : 'record: could not start the practice: ${quiet(e)}');
@@ -185,6 +186,7 @@ class RecordSession extends ChangeNotifier {
     if (!live || _noted != d.id) return;
     try {
       await recorder.start(_path);
+      if (await _startedTooLate()) return;
       _heard(attempt);
     } catch (e) {
       debugPrint(kDebugMode ? 'record: could not start: $e' : 'record: could not start: ${quiet(e)}');
@@ -195,6 +197,19 @@ class RecordSession extends ChangeNotifier {
         notifyListeners();
       }
     }
+  }
+
+  /// Discarded or closed while the microphone was starting: its stop went before the start was
+  /// done, so the recorder may be listening now with no one to stop it. Stopped again here (PR #3).
+  /// A newer Begin since is live and keeps the microphone.
+  Future<bool> _startedTooLate() async {
+    if (live && !_disposed) return false;
+    try {
+      await recorder.cancel();
+    } catch (e) {
+      debugPrint(kDebugMode ? 'record: could not stop a late start: $e' : 'record: could not stop a late start: ${quiet(e)}');
+    }
+    return true;
   }
 
   void _heard(int attempt) {

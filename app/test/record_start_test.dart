@@ -129,4 +129,53 @@ void main() {
     rec.waiting.last.completeError(Exception('Session activation failed'));
     await Future<void>.delayed(Duration.zero);
   });
+
+  // From PR #3 (OsintOwl): a start that answers after the recording was thrown away or closed is
+  // stopped again, since the stop sent at the discard went before the recorder was listening.
+  test('a start that answers after a discard or a close is stopped; a later Begin keeps the microphone', () async {
+    final dir = Directory.systemTemp.createTempSync('record_start');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    Future<void> until(bool Function() ok) async {
+      while (!ok()) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    }
+
+    for (final practice in [false, true]) {
+      final rec = SlowRefusingRecorder();
+      final s = RecordSession(recorder: rec, audioDir: dir.path, practice: practice)..draft = draftBlessing(DateTime.now(), place: saltLakeTemple);
+      await s.checkPermissions(ask: false);
+      unawaited(s.begin());
+      await until(() => rec.waiting.length == 1);
+      s.discard();
+      final afterDiscard = rec.cancels;
+      rec.waiting.single.complete();
+      await until(() => rec.cancels > afterDiscard);
+      expect(s.live, isFalse);
+      expect(s.started, isFalse);
+
+      // discarded, Begin again, then the first start answers: the second keeps listening
+      unawaited(s.begin());
+      await until(() => rec.waiting.length == 2);
+      s.discard();
+      unawaited(s.begin());
+      await until(() => rec.waiting.length == 3);
+      final beforeLate = rec.cancels;
+      rec.waiting[1].complete();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(rec.cancels, beforeLate, reason: 'the first start answering stopped the second Begin');
+      expect(s.live, isTrue);
+      rec.waiting[2].complete();
+      await until(() => s.started);
+      s.discard();
+
+      // closed while a start is in flight
+      unawaited(s.begin());
+      await until(() => rec.waiting.length == 4);
+      s.dispose();
+      final afterDispose = rec.cancels;
+      rec.waiting.last.complete();
+      await until(() => rec.cancels > afterDispose);
+    }
+  });
 }
