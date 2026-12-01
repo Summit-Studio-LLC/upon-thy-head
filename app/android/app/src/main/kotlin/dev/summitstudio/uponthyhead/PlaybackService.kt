@@ -58,7 +58,9 @@ class PlaybackService : Service() {
 
         private fun channel(context: Context) {
             val m = context.getSystemService(NotificationManager::class.java)
-            val c = NotificationChannel(CHANNEL, context.getString(R.string.playback_channel), NotificationManager.IMPORTANCE_LOW).apply {
+            // Default importance with no sound or vibration, as the recording's channel: a Pixel hides
+            // a low one on the lock screen, where Pause is wanted most
+            val c = NotificationChannel(CHANNEL, context.getString(R.string.playback_channel), NotificationManager.IMPORTANCE_DEFAULT).apply {
                 description = context.getString(R.string.playback_channel_about)
                 setSound(null, null)
                 enableVibration(false)
