@@ -168,6 +168,8 @@ enum OnDeviceSpeech {
       }
       return parts
     }
+    // on an error below, the results would otherwise be waited on for ever
+    defer { collect.cancel() }
     if let end = try await analyzer.analyzeSequence(from: file) {
       try await analyzer.finalizeAndFinish(through: end)
     } else {
@@ -295,6 +297,9 @@ extension OnDeviceSpeech {
       let prevEnd = segs[i - 1].timestamp + segs[i - 1].duration
       if segs[i].timestamp - prevEnd >= paragraphGap {
         let cut = segs[i].substringRange.location
+        // a range that does not fall within the text is no place to cut: never a crash, and the
+        // words stay whole in the paragraph before
+        guard cut >= from, cut <= s.length else { continue }
         out.append((startTime, prevEnd, s.substring(with: NSRange(location: from, length: cut - from))))
         from = cut
         startTime = segs[i].timestamp
