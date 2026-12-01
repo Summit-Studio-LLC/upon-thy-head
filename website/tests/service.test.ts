@@ -5,7 +5,7 @@ import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { type Answer, type Deps, LIMITS, Limiter, challenge, create, prove, read, stop, sweep } from "../lib/links/service.ts";
+import { type Answer, type Deps, LIMITS, Limiter, challenge, create, positiveInt, prove, read, stop, sweep } from "../lib/links/service.ts";
 import { APPLE_APP_ATTEST_ROOT, PROOF, requestHashOf } from "../lib/links/proof.ts";
 import { neon } from "@neondatabase/serverless";
 import { FileStore, MemoryStore, PostgresStore, type Store, UpstashStore } from "../lib/links/store.ts";
@@ -472,4 +472,10 @@ test("one client's bytes in a day are limited, so one network cannot spend the d
   assert.deepEqual([refused.status, error(refused)], [429, "slow_down"]);
   // another network is not held by it
   assert.equal((await make(locked(big), "b")).status, 201);
+});
+
+test("a limit set in the environment falls back to its default when empty, mistyped, zero or negative", () => {
+  for (const bad of [undefined, "", "   ", "12MB", "0", "-50", "3.5", "Infinity", "NaN"]) assert.equal(positiveInt(bad, 1000), 1000, `${bad}`);
+  assert.equal(positiveInt("250", 1000), 250);
+  assert.equal(positiveInt(" 250 ", 1000), 250);
 });

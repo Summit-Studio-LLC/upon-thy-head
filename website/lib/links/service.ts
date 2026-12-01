@@ -11,6 +11,15 @@ import {
 } from "./proof.ts";
 import type { Store } from "./store.ts";
 
+/**
+ * A whole number above zero from the environment, or `fallback`. An empty, negative or mistyped
+ * setting must not turn a limit off: `Number("abc")` is NaN, and no count is ever above NaN.
+ */
+export function positiveInt(v: string | undefined, fallback: number): number {
+  const n = Number(v);
+  return v !== undefined && v.trim() !== "" && Number.isSafeInteger(n) && n > 0 ? n : fallback;
+}
+
 export const LIMITS = {
   version: 1,
   /**
@@ -26,8 +35,8 @@ export const LIMITS = {
    * Everyone together, per UTC day. 12 MiB (6 MiB until 2026-11-18, when a ring could be one link):
    * thirty full days are 360 MiB, inside Neon's free 0.5 GB.
    */
-  dayLinks: Number(process.env.LINKS_DAY_LINKS ?? 1000),
-  dayBytes: Number(process.env.LINKS_DAY_BYTES ?? 12 * 1024 * 1024),
+  dayLinks: positiveInt(process.env.LINKS_DAY_LINKS, 1000),
+  dayBytes: positiveInt(process.env.LINKS_DAY_BYTES, 12 * 1024 * 1024),
   /** One client (see clientOf in app/api/b/http.ts): [how many, in how many milliseconds]. */
   create: [10, 10 * 60 * 1000] as const,
   createDay: [40, 24 * 60 * 60 * 1000] as const,
@@ -42,8 +51,8 @@ export const LIMITS = {
    * Read and create ceilings for newcomers. A flood of new addresses cannot consume the
    * individual allowances of senders still being counted. The store caps creates per day.
    */
-  readAll: [Number(process.env.LINKS_READS_PER_MINUTE ?? 3000), 60 * 1000] as const,
-  createAll: [Number(process.env.LINKS_CREATES_PER_MINUTE ?? 120), 60 * 1000] as const,
+  readAll: [positiveInt(process.env.LINKS_READS_PER_MINUTE, 3000), 60 * 1000] as const,
+  createAll: [positiveInt(process.env.LINKS_CREATES_PER_MINUTE, 120), 60 * 1000] as const,
   /** Proof of the app: a challenge, then a proof, for each create, or to issue a legacy pass. */
   challenge: [20, 10 * 60 * 1000] as const,
   prove: [10, 10 * 60 * 1000] as const,
