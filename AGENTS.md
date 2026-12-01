@@ -56,7 +56,7 @@ When a feature lands, add an entry at the top of the current date in `docs/decis
 - **Most useful now:**
   1. Nothing has ever run on a real Android phone; everything so far was proven on emulators. Tasks 15, 17 and 19 in `docs/android-plan.md` need a real phone: speech from a real voice in English and Spanish, receiving files and links from other apps, a real call, lock and kill during a recording.
   2. Features built on 2026-11-18 compile for Android but have not been seen on it: family members and their rings, entering a past blessing, handing a ring over by link, the liquid glass controls on home, and the iPad-pass layout changes.
-  3. Listening back while the phone is locked (task 18), and the open questions in section 14.
+  3. The open questions in section 14. Listening back while locked (task 18) and the phone check page were built on 2026-11-30 and are seen only on the emulator.
   4. Play Integrity is built on both sides (`ProofChannel.kt`, `website/lib/links/proof.ts`) but can only be proven from an install off Play's internal testing track.
 - Never test against the live link service. Run the website locally (`cd website && pnpm dev`) and point the app at it the way `app/tool/android_share.sh` does.
 
