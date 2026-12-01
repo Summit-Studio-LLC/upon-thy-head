@@ -335,10 +335,11 @@ BlessingRecord _record(Map<String, Object?> j, DateTime now) {
   // a title left out or empty is the untitled blessing's ("Blessing"), as the app names one
   var title = _text(j, 'title', BlessingLimits.title).trim();
   if (title.isEmpty) title = Strings.untitled;
-  final raw = _given(j['given'], now);
   final offset = j['offset'];
-  if (offset is! int || offset.abs() > 18 * 60) throw _Bad('offset');
+  // not offset.abs(): the smallest 64-bit number is its own absolute value, below zero
+  if (offset is! int || offset < -18 * 60 || offset > 18 * 60) throw _Bad('offset');
   final precision = _precision(j['precision']);
+  final raw = _given(j['given'], now, precision: precision, offsetMinutes: offset);
   final given = _anchored(raw, Duration(minutes: offset), precision);
   final from = _text(j, 'from', BlessingLimits.name);
   final recipient = _text(j, 'for', BlessingLimits.name);
@@ -365,12 +366,16 @@ BlessingRecord _record(Map<String, Object?> j, DateTime now) {
       final was = _text(c, 'was', BlessingLimits.changeText, required: true, lines: true);
       final now0 = _text(c, 'now', BlessingLimits.changeText, lines: true);
       final kindCode = _text(c, 'kind', 20, required: true);
-      final kind = ChangeKind.values.where((k) => k.code == kindCode).firstOrNull;
+      // "restart" is the name docs/blessing-file.md and the website give a reworded change
+      final kind = kindCode == 'restart' ? ChangeKind.reworded : ChangeKind.values.where((k) => k.code == kindCode).firstOrNull;
       final source = _text(c, 'source', BlessingLimits.source);
       final kept = c['kept'];
       if (at is! int || at < 0 || was.isEmpty || kind == null || kept is! bool) throw _Bad('change');
       // it must stand on the spoken words, after the one before it, touching none
-      if (at + was.length > spoken.length || spoken.substring(at, at + was.length) != was) throw _Bad('change not in the words');
+      // compared without adding, which a 64-bit [at] would overflow
+      if (at > spoken.length || was.length > spoken.length - at || spoken.substring(at, at + was.length) != was) {
+        throw _Bad('change not in the words');
+      }
       if (changes.isNotEmpty && at < changes.last.end) throw _Bad('changes overlap');
       changes.add(Change(start: at, was: was, now: now0, kind: kind, source: source.isEmpty ? Change.rulesSource : source, kept: kept));
     }
@@ -443,6 +448,9 @@ String _text(Map<String, Object?> j, String key, int max, {bool required = false
   return v;
 }
 
+/// Whether [s] has no control characters (but \n, \r and \t where [lines]) and no lone surrogates.
+bool isCleanText(String s, {bool lines = false}) => _clean(s, lines: lines);
+
 /// No control characters (but \n, \r and \t where [lines]) and no lone surrogates.
 bool _clean(String s, {bool lines = false}) {
   for (var i = 0; i < s.length; i++) {
@@ -463,8 +471,10 @@ bool _clean(String s, {bool lines = false}) {
   return true;
 }
 
-/// "2026-03-03T16:40Z": a real minute, from the year 1900 to two days from now.
-DateTime _given(Object? v, DateTime now) {
+/// "2026-03-03T16:40Z": a real minute, from the year 1900 to two days from now. A month or a year
+/// may be any minute of this month or year where it was given: an older app wrote its light (the
+/// 15th, July 2) even when that lay ahead.
+DateTime _given(Object? v, DateTime now, {DatePrecision precision = DatePrecision.day, int offsetMinutes = 0}) {
   if (v is! String) throw _Bad('no given');
   final m = _givenPattern.firstMatch(v);
   if (m == null) throw _Bad('given');
@@ -472,7 +482,15 @@ DateTime _given(Object? v, DateTime now) {
   final t = DateTime.utc(y, mo, d, h, mi);
   // DateTime rolls 2026-02-30 over to March; a real date comes back as written
   if (t.year != y || t.month != mo || t.day != d || t.hour != h || t.minute != mi) throw _Bad('given');
-  if (y < 1900 || t.isAfter(now.toUtc().add(const Duration(days: 2)))) throw _Bad('given out of range');
+  if (y < 1900) throw _Bad('given out of range');
+  final limit = now.toUtc().add(const Duration(days: 2));
+  final local = t.add(Duration(minutes: offsetMinutes));
+  final ahead = switch (precision) {
+    DatePrecision.month => local.year > limit.year || (local.year == limit.year && local.month > limit.month),
+    DatePrecision.year => local.year > limit.year,
+    _ => t.isAfter(limit),
+  };
+  if (ahead) throw _Bad('given out of range');
   return t;
 }
 

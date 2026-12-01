@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:upon_thy_head/data/blessing.dart';
 import 'package:upon_thy_head/data/samples.dart';
+import 'package:upon_thy_head/polish/change.dart';
 import 'package:flutter/services.dart';
 import 'package:upon_thy_head/review/review_screen.dart' show FitLimitFormatter;
 import 'package:upon_thy_head/share/blessing_file.dart';
@@ -378,6 +379,55 @@ void main() {
       // a title kept longer before the limit can still be shortened
       final long = TextEditingValue(text: 'a' * 310);
       expect(f.formatEditUpdate(long, TextEditingValue(text: 'a' * 309)).text, 'a' * 309);
+    });
+  });
+
+  // From PR #3 (OsintOwl), adapted: the reader's own checks on dates, numbers and change kinds.
+  group('reading, edges', () {
+    Map<String, Object?> good() => jsonOf(BlessingRecord.of(surgery));
+    BlessingRead readAt(Map<String, Object?> m, DateTime now) => readBlessingObject(jsonDecode(jsonEncode(m)), now: now);
+
+    test('a month or year entered as this month or year reads, wherever its light sits; a later one is refused', () {
+      // an older app wrote the light itself (the 15th, July 2), which can lie ahead of now
+      final jan = DateTime.utc(2026, 1, 15, 12);
+      final mar1 = DateTime.utc(2026, 3, 1, 8);
+      final thisYear = readAt({...good(), 'version': 2, 'given': '2026-07-02T12:00Z', 'offset': 0, 'precision': 'year', 'entered': true}, jan);
+      expect(ok(thisYear).precision, DatePrecision.year);
+      bad(readAt({...good(), 'version': 2, 'given': '2027-07-02T12:00Z', 'offset': 0, 'precision': 'year', 'entered': true}, jan), 'next year');
+      final thisMonth = readAt({...good(), 'version': 2, 'given': '2026-03-15T12:00Z', 'offset': 0, 'precision': 'month', 'entered': true}, mar1);
+      expect(ok(thisMonth).precision, DatePrecision.month);
+      expect(ok(thisMonth).utc, DateTime.utc(2026, 3, 15, 12));
+      bad(readAt({...good(), 'version': 2, 'given': '2026-04-15T12:00Z', 'offset': 0, 'precision': 'month', 'entered': true}, mar1), 'next month');
+      // a known day is held to two days ahead, as before
+      bad(readAt({...good(), 'given': '2026-03-15T12:00Z', 'offset': 0}, mar1), 'a day ahead');
+    });
+
+    test('64-bit extremes in the offset and a change position are refused, not a crash', () {
+      const int64Min = -9223372036854775808;
+      const int64Max = 9223372036854775807;
+      bad(readMap({...good(), 'offset': int64Min}), 'int64 min offset');
+      bad(readMap({...good(), 'offset': int64Max}), 'int64 max offset');
+      bad(
+        readMap({
+          ...good(),
+          'words': 'I bless you with peace.',
+          'changes': [
+            {'at': int64Max, 'was': 'peace', 'now': '', 'kind': 'filler', 'source': 'rules', 'kept': true},
+          ],
+        }),
+        'int64 max change at',
+      );
+    });
+
+    test('the kind "restart", as docs/blessing-file.md and the website name it, reads as reworded', () {
+      final r = ok(readMap({
+        ...good(),
+        'words': 'Your strength, your strength will return.',
+        'changes': [
+          {'at': 0, 'was': 'Your strength, your', 'now': 'Your', 'kind': 'restart', 'source': 'rules', 'kept': true},
+        ],
+      }));
+      expect(r.changes.single.kind, ChangeKind.reworded);
     });
   });
 }

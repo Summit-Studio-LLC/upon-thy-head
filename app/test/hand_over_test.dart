@@ -122,6 +122,9 @@ void main() {
       expect(readShared(utf8.encode(jsonEncode(ring()..['version'] = 4))), isA<SharedNewer>());
       expect(readShared(utf8.encode(jsonEncode(ring()..['blessings'] = 'x'))), isA<SharedBad>());
       expect(readShared(utf8.encode(jsonEncode(ring()..['keptBy'] = 'Da\u0000d'))), isA<SharedBad>());
+      // a C1 control or a lone surrogate, as the website refuses them (PR #3)
+      expect(readShared(utf8.encode(jsonEncode(ring()..['keptBy'] = 'Da\u0085d'))), isA<SharedBad>());
+      expect(readShared(utf8.encode(jsonEncode(ring()..['keptBy'] = 'Da\ud800d'))), isA<SharedBad>());
       expect(readShared(utf8.encode('{"format":"upon-thy-head/blessing"')), isA<SharedBad>());
     });
 
