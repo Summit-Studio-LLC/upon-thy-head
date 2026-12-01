@@ -428,6 +428,42 @@ void main() {
     expect(sky.line, isEmpty);
   });
 
+  // From PR #3 (OsintOwl): a delete whose links are still being stopped when the lock comes on.
+  testWidgets('locked while a delete stops its links: deleted, and no blessing comes back on screen', (t) async {
+    final f = folder(t);
+    final one = draftOf('kept-1')..draft = false;
+    final two = draftOf('kept-2')
+      ..draft = false
+      ..title = 'Before the move'
+      ..utc = DateTime.utc(2026, 11, 22, 18);
+    await keep(t, f, one);
+    await keep(t, f, two);
+    final service = _HeldStop();
+    final links = Links(store: f.store, crypto: NodeLinkCrypto(), secrets: MemorySecrets(), service: service);
+    // both have a live link, so whichever is in focus has one to stop
+    await t.runAsync(() async {
+      expect(await links.make(one), isA<Made>());
+      expect(await links.make(two), isA<Made>());
+    });
+    final api = RefusingLock();
+    final lock = AppLock(api: api, startUnlocked: true);
+    await pumpHome(t, f, lock: lock, links: links);
+    await tap(t, 'read');
+    await t.ensureVisible(find.byKey(const Key('read-delete')));
+    await tap(t, 'read-delete');
+    await tap(t, 'delete-confirm');
+    expect(service.stops, hasLength(1), reason: 'the link is being stopped');
+    await t.runAsync(() => api.active!(const Duration(seconds: 61), true));
+    await settle(t);
+    expect(lock.locked, isTrue);
+    service.stops.single.complete();
+    await settle(t, frames: 60);
+    final left = await t.runAsync(() => f.store.list());
+    expect(left, hasLength(1), reason: 'deleted, as the person asked');
+    expect(t.widget<SkyWidget>(find.byKey(const Key('sky'))).engine.blessings, isEmpty, reason: 'no light while locked');
+    expect(spoken(t, left!.single.title), isFalse, reason: 'nothing of the one left, to the eye or a screen reader');
+  });
+
   group('HOME-10: the review page\'s date sheet, and going back', () {
     void dismiss(WidgetTester t, Finder f) => t.binding.renderViews.first.owner!.semanticsOwner!.performAction(t.getSemantics(f).id, SemanticsAction.dismiss);
     // the review page's own go back: the edge swipe's node around it
@@ -759,4 +795,26 @@ void main() {
       h.dispose();
     });
   });
+}
+
+/// The link service, each stop held until the test lets it go.
+class _HeldStop implements LinkService {
+  final List<Completer<void>> stops = [];
+  var _n = 0;
+  @override
+  Future<CreateResult> create(Uint8List locked) async {
+    final id = 'L${(_n++).toString().padLeft(21, '0')}';
+    return Created(id: id, expires: DateTime.utc(2099, 12, 16), stop: 'T' * 43);
+  }
+
+  @override
+  Future<ReadResult> read(String id) async => const ReadGone();
+
+  @override
+  Future<StopResult> stop(String id, String stopToken) async {
+    final c = Completer<void>();
+    stops.add(c);
+    await c.future;
+    return StopResult.stopped;
+  }
 }
