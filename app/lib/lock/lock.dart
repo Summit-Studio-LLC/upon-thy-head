@@ -151,7 +151,8 @@ class AppLock extends ChangeNotifier {
       method = await api.method();
     } catch (e) {
       debugPrint('lock: $e');
-      method = LockMethod.none;
+      // the phone could not say: a lock the person wants stays on rather than open by default
+      method = chosen ? LockMethod.passcode : LockMethod.none;
     }
     _locked = active && !startUnlocked && !unlocked;
     _ready = true;
@@ -204,6 +205,8 @@ class AppLock extends ChangeNotifier {
   /// The switch in Settings. Turning it off asks first; turning it on does not.
   Future<bool> setChosen(bool on) async {
     if (on == chosen) return true;
+    // an unlock prompt is already up: a second would answer for neither
+    if (_asking) return false;
     if (!on && method != LockMethod.none) {
       _asking = true;
       notifyListeners();

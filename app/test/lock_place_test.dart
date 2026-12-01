@@ -101,6 +101,39 @@ void main() {
       await again.init(await settings());
       expect(again.locked, isTrue);
     });
+    // From PR #3 (OsintOwl): when the phone cannot say what lock it has, a lock the person wants
+    // stays on; one turned off stays off.
+    test('the phone not answering: locked if wanted, open if turned off', () async {
+      final s = await settings();
+      final l = AppLock(api: _ThrowingLock());
+      await l.init(s);
+      expect(l.locked, isTrue);
+      await s.setLockOn(false);
+      final off = AppLock(api: _ThrowingLock());
+      await off.init(await settings());
+      expect(off.locked, isFalse);
+    });
+  });
+
+  // From PR #3 (OsintOwl): Settings survive a wrong type on disk and writes made at once.
+  group('the settings file', () {
+    test('a value of the wrong type reads as its default, never a crash', () async {
+      File('${dir.path}/settings.json').writeAsStringSync('{"lock":"yes","sky":7,"keptBy":false,"place":{"lat":"x","lon":1}}');
+      final s = await settings();
+      expect(s.lockOn, isTrue);
+      expect(s.sky, '');
+      expect(s.keptBy, isNull);
+      expect(s.place, isNull);
+    });
+    test('writes made together land in order, whole', () async {
+      final s = await settings();
+      await Future.wait([s.setSky('emma'), s.setKeptBy('Dad'), s.setLockOn(false), s.setSky('josh')]);
+      final again = await settings();
+      expect(again.sky, 'josh');
+      expect(again.keptBy, 'Dad');
+      expect(again.lockOn, isFalse);
+      expect(File('${dir.path}/settings.json.tmp').existsSync(), isFalse);
+    });
   });
 
   group('where blessings are given', () {
@@ -181,4 +214,10 @@ void main() {
     expect(second.dec, closeTo(dec0, 1e-12), reason: 'later lights sit on the same ring');
     expect(first.ra, closeTo(ra0, 1e-9), reason: 'the first light does not move');
   });
+}
+
+class _ThrowingLock extends NoLockApi {
+  _ThrowingLock() : super(methodIs: LockMethod.faceId);
+  @override
+  Future<LockMethod> method() async => throw Exception('no answer');
 }
