@@ -264,6 +264,24 @@ test("Play Integrity: the decoder signs in with the service account and asks Goo
   assert.equal(PlayDecoder.from("not a key"), null);
 });
 
+test("Play Integrity: an access token Google no longer takes is replaced once, then the token is decoded", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const account = JSON.stringify({ client_email: "proof@example.iam.gserviceaccount.com", private_key: privateKey.export({ type: "pkcs8", format: "pem" }) });
+  let signIns = 0, decodes = 0, refuse = 1;
+  const fetcher = (async (url: string, init: RequestInit) => {
+    if (String(url).includes("oauth2")) return Response.json({ access_token: `ACCESS${++signIns}`, expires_in: 3600 });
+    decodes++;
+    if (new Headers(init.headers).get("authorization") === "Bearer ACCESS1" && refuse-- > 0) return new Response(null, { status: 401 });
+    return Response.json({ tokenPayloadExternal: { decoded: true } });
+  }) as typeof fetch;
+  const decoder = PlayDecoder.from(account, fetcher)!;
+  assert.deepEqual(await decoder.decode("TOKEN", Date.now()), { decoded: true });
+  assert.deepEqual([signIns, decodes], [2, 2], "signed in again and asked again");
+  // a second 401 straight after a fresh sign-in is Google's answer, not a stale token: no loop
+  const always = (async (url: string) => String(url).includes("oauth2") ? Response.json({ access_token: "A", expires_in: 3600 }) : new Response(null, { status: 401 })) as typeof fetch;
+  assert.equal(await PlayDecoder.from(account, always)!.decode("TOKEN", Date.now()), null);
+});
+
 test("the proof endpoint: a good attestation gets a pass; a bad one is counted as failed", async () => {
   const w = world();
   const ok = await w.passFor();

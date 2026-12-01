@@ -551,16 +551,26 @@ export class PlayDecoder {
     return j.access_token;
   }
 
-  /** The decoded verdict (tokenPayloadExternal), or null if Google would not decode it. */
-  async decode(token: string, now: number): Promise<unknown | null> {
+  private async ask(token: string, now: number): Promise<Response> {
     const access = await this.accessToken(now);
-    const response = await this.fetcher(`https://playintegrity.googleapis.com/v1/${PROOF.androidPackage}:decodeIntegrityToken`, {
+    return this.fetcher(`https://playintegrity.googleapis.com/v1/${PROOF.androidPackage}:decodeIntegrityToken`, {
       method: "POST",
       headers: { authorization: `Bearer ${access}`, "content-type": "application/json" },
       body: JSON.stringify({ integrity_token: token }),
       redirect: "error",
       signal: AbortSignal.timeout(8000),
     });
+  }
+
+  /** The decoded verdict (tokenPayloadExternal), or null if Google would not decode it. */
+  async decode(token: string, now: number): Promise<unknown | null> {
+    let response = await this.ask(token, now);
+    // Google no longer takes the access token kept here (revoked, or expired early): without this,
+    // every Android proof would fail until it ran out, up to an hour. Sign in again, once.
+    if (response.status === 401) {
+      this.access = null;
+      response = await this.ask(token, now);
+    }
     if (response.status === 429 || response.status >= 500) throw new Error("Play Integrity unavailable");
     if (!response.ok) return null;
     const j = (await response.json().catch(() => null)) as { tokenPayloadExternal?: unknown } | null;
