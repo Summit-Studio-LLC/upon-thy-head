@@ -290,6 +290,10 @@ final class LocationChannel: NSObject, CLLocationManagerDelegate {
     case "request":
       guard manager.authorizationStatus == .notDetermined else { return result(status()) }
       answered.append { result($0) }
+      // One question at a time: a second ask while it is up waits for the same answer. The count of
+      // system prompts then goes up once, as the answer brings it down once; counted twice, it would
+      // stay above zero and the cover would never go up when the app goes inactive.
+      guard answered.count == 1 else { return }
       LockChannel.systemPrompt += 1
       manager.requestWhenInUseAuthorization()
     case "locate":
