@@ -548,8 +548,9 @@ class ReviewLayerState extends State<ReviewLayer> with WidgetsBindingObserver {
                     SizedBox(height: spacer),
                     ConstrainedBox(
                       constraints: BoxConstraints(minHeight: math.max(0, h - spacer - keyboard + 16)),
-                      // behind the date sheet, out of a screen reader's reach (one Done at a time)
-                      child: ExcludeSemantics(excluding: _dating, child: _page(p, b)),
+                      // behind the date or finish sheet, out of a screen reader's reach (one Done at
+                      // a time; the finish sheet from PR #3)
+                      child: ExcludeSemantics(excluding: _dating || _finishing, child: _page(p, b)),
                     ),
                   ],
                 ),
@@ -583,7 +584,7 @@ class ReviewLayerState extends State<ReviewLayer> with WidgetsBindingObserver {
               top: 54 + dy,
               // like an iOS navigation bar, the top bar grows only a little with the text size
               child: ExcludeSemantics(
-                excluding: _dating,
+                excluding: _dating || _finishing,
                 child: MediaQuery.withClampedTextScaling(
                 maxScaleFactor: 1.3,
                 child: Row(
