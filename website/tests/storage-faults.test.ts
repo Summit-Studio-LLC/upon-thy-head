@@ -60,7 +60,8 @@ test("the file store: a refused upload spends nothing of the day's budget", asyn
     assert.equal(error(await create(d, { contentType: OCTETS, body: locked(30000), client: "a" })), "full");
     assert.equal((await create(d, { contentType: OCTETS, body: locked(1000), client: "b" })).status, 201);
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    // create's tallies are written after it answers, so the folder can gain a file mid-erase: retry.
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 });
   }
 });
 
