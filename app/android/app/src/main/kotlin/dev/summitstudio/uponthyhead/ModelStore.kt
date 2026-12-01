@@ -70,6 +70,10 @@ class ModelStore internal constructor(
     private val dir = platform.dir
 
     @Volatile private var thread: Thread? = null
+
+    /** The download's open connection, closed by Cancel so a read stuck on the network ends now
+     *  rather than at its 20 s timeout, and nothing more is fetched for no one (PR #3). */
+    @Volatile private var connection: HttpURLConnection? = null
     @Volatile private var state = "absent"
     @Volatile private var problem: String? = null
     @Volatile private var lastSent = 0L
@@ -173,6 +177,9 @@ class ModelStore internal constructor(
         thread = null
         generation++
         worker?.interrupt()
+        // an interrupt does not wake a thread blocked on a socket; closing it does
+        connection?.let { runCatching { it.disconnect() } }
+        connection = null
         platform.forget()
         part(spec).delete()
         problem = null
@@ -289,6 +296,7 @@ class ModelStore internal constructor(
             val free = freeBytes()
             if (free < needed) throw RoomException("$free free, $needed needed")
             val c = platform.openConnection(spec.url)
+            connection = c
             c.connectTimeout = 15_000
             c.readTimeout = 20_000
             c.instanceFollowRedirects = true
@@ -365,6 +373,7 @@ class ModelStore internal constructor(
                     throw ServerException("HTTP 200 ended at $have of ${spec.bytes}")
                 }
             } finally {
+                if (connection === c) connection = null
                 c.disconnect()
             }
             if (part.length() < spec.bytes) throw CutShort(part.length(), "ended at ${part.length()} of ${spec.bytes}")

@@ -135,6 +135,38 @@ class ModelStoreTest {
         assertFalse(part.exists())
     }
 
+    // From PR #3 (OsintOwl): Cancel closes the connection, so a read stuck on the network ends now.
+    @Test
+    fun cancelClosesTheConnectionSoAStuckReadEnds() {
+        val reading = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        val body = object : InputStream() {
+            override fun read(): Int {
+                reading.countDown()
+                // as a socket read does: only closing the connection ends it
+                if (!closed.await(10, TimeUnit.SECONDS)) throw AssertionError("never closed")
+                throw IOException("Socket closed")
+            }
+        }
+        val connection = object : HttpURLConnection(URL("http://127.0.0.1/speech")) {
+            override fun connect() = Unit
+            override fun disconnect() = closed.countDown()
+            override fun usingProxy() = false
+            override fun getResponseCode() = 200
+            override fun getInputStream() = body
+            override fun getContentLengthLong() = model.size.toLong()
+        }
+        val platform = TestPlatform(folder.root) { connection }
+        val store = ModelStore(platform, {})
+        store.download(spec)
+        val worker = platform.nextRequestWorker()
+        assertTrue("The worker never read", reading.await(10, TimeUnit.SECONDS))
+        store.cancel(spec)
+        assertTrue("Cancel did not close the connection", closed.await(1, TimeUnit.SECONDS))
+        worker.finish()
+        assertEquals(null, store.wanted())
+    }
+
     @Test
     fun finishingWorkerCannotClearItsReplacement() {
         val oldFinish = WorkerGate()
