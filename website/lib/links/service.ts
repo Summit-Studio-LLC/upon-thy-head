@@ -277,7 +277,10 @@ export async function create(deps: Deps, input: {
       later(deps, () => store.count(day, "pass:refused"));
       return refuse(401, "pass");
     }
-    const passWait = deps.limiter.take("create-pass", pass, LIMITS.create, now) || deps.limiter.take("create-pass-day", pass, LIMITS.createDay, now);
+    // A pass lasts seven days and goes with the phone from network to network, so it has its own
+    // byte allowance too: one proven phone cannot spend the whole day's budget alone.
+    const passWait = deps.limiter.take("create-pass", pass, LIMITS.create, now) || deps.limiter.take("create-pass-day", pass, LIMITS.createDay, now) ||
+      deps.limiter.take("create-pass-bytes-day", pass, LIMITS.createBytesDay, now, body.length);
     if (passWait) return slow(passWait);
     proven = true;
   }

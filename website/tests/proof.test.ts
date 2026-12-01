@@ -363,6 +363,16 @@ test("a pass is limited like an address: 10 in 10 minutes, whatever the network"
   assert.equal((await w.make(null, "net10")).status, 201, "the network itself is not held by the pass's limit");
 });
 
+test("a pass has its own bytes a day, whatever the network", async () => {
+  const w = world();
+  const pass = ((await w.passFor()).json as { pass: string }).pass;
+  // six of the largest copies are 3 MiB, the allowance; each from a network of its own
+  for (let i = 0; i < 6; i++) assert.equal((await w.make(pass, `net${i}`, locked(LIMITS.maxBytes))).status, 201, `copy ${i + 1}`);
+  const seventh = await w.make(pass, "net6", locked(LIMITS.maxBytes));
+  assert.deepEqual([seventh.status, error(seventh)], [429, "slow_down"]);
+  assert.equal((await w.make(null, "net6", locked(LIMITS.maxBytes))).status, 201, "the network itself is not held by the pass's bytes");
+});
+
 test("the owner is warned once at 50% and once at 90% of the day's links, and a failing warning breaks nothing", async () => {
   const was = LIMITS.dayLinks;
   LIMITS.dayLinks = 10;

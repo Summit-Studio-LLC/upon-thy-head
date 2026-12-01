@@ -247,8 +247,8 @@ with `android` when configured. `POST /api/proof` accepts up to 32 KiB of JSON i
 attestation or Android token shape above. Both bind to the legacy challenge string alone.
 It returns `200 {"pass":"p1.<id>.<expiry>.<mac>","expires":"<UTC expiry>"}`. The pass is good
 for seven days and the app sends it in `Blessing-Pass` on an octet-stream create. Repeating a
-legacy proof gives the same pass id. A valid legacy pass is limited to 10 creates in 10 minutes
-and 40 in a day on top of the network's limits. With `LINKS_REQUIRE_PROOF=1`, `/api/proof`
+legacy proof gives the same pass id. A valid legacy pass is limited to 10 creates in 10 minutes,
+40 in a day and 3 MiB in a day, on top of the network's limits. With `LINKS_REQUIRE_PROOF=1`, `/api/proof`
 returns `403 proof` before verification.
 
 **`GET /api/status`** gives the owner today's and yesterday's link and byte totals, allowances,
