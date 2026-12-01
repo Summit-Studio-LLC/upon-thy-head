@@ -80,6 +80,8 @@ class SpeechChannel(private val activity: () -> Activity?, private val context: 
             channel?.invokeMethod("paused", paused)
             RecordingService.refresh(context, paused)
         }
+        // the recording glow (lib/sky/sky_engine.dart): loudness only, and only while on screen
+        recorder(context).onLevel = { db -> channel?.invokeMethod("level", db) }
     }
 
     // ---- permissions ----

@@ -31,6 +31,13 @@ import io.flutter.plugin.common.MethodChannel
  */
 class MainActivity : FlutterActivity() {
     companion object {
+        /** Activities started now: a new one can start before the old one stops. */
+        private val started = HashSet<MainActivity>()
+
+        /** The app is on screen. The recording glow follows the microphone only then (SegmentRecorder). */
+        @Volatile var visible = false
+            private set
+
         private const val ENGINE = "main"
         private var registered = false
         // the screen-on flag belongs to one window; Dart asks only at Begin, so a new activity
@@ -60,6 +67,8 @@ class MainActivity : FlutterActivity() {
 
     override fun onStart() {
         super.onStart()
+        started.add(this)
+        visible = true
         LockChannel.came(this)
     }
 
@@ -69,6 +78,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onStop() {
+        started.remove(this)
+        visible = started.isNotEmpty()
         // listening back goes on with the screen locked or the app out of sight (PlaybackService)
         // out of sight: the time is noted for the lock, and with the lock on the plain ground covers the app
         LockChannel.left(this)

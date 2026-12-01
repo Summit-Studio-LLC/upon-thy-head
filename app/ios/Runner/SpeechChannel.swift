@@ -20,9 +20,12 @@ import UIKit
 ///  - `transcribe` {path, language} → {"text", "engine", "locale"}; error "unavailable" when no
 ///    engine on this phone can write the language
 ///  - `debugInterrupt` {began} : behave as if the system interrupted the audio (tests only)
+///  - `debugLevel` {db} : send a pretend microphone loudness in dBFS (tests only)
 ///  - `debugFeed` {path} : at `stop`, the finished file is replaced by a copy of this one, so a
 ///    test hears the same words every time (tests only)
-/// Events (iOS → Dart): `paused` {bool}, while the system has the microphone (a call, Siri).
+/// Events (iOS → Dart): `paused` {bool}, while the system has the microphone (a call, Siri);
+/// `level` {double}, the microphone's loudness in dBFS while listening with the app in front, for
+/// the recording glow (lib/sky/sky_engine.dart; from PR #3).
 enum SpeechChannel {
   static var channel: FlutterMethodChannel?
   static let recorder = SegmentRecorder()
@@ -32,6 +35,7 @@ enum SpeechChannel {
     c.setMethodCallHandler(handle)
     channel = c
     recorder.onPaused = { paused in channel?.invokeMethod("paused", arguments: paused) }
+    recorder.onLevel = { db in channel?.invokeMethod("level", arguments: db) }
   }
 
   static func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
@@ -132,6 +136,9 @@ enum SpeechChannel {
     case "debugInterrupt":
       recorder.interrupted(began: args["began"] as? Bool ?? true, shouldResume: true)
       result(nil)
+    case "debugLevel":
+      channel?.invokeMethod("level", arguments: args["db"] as? Double ?? -160.0)
+      result(nil)
     case "debugFeed":
       recorder.feed = (args["path"] as? String).map { URL(fileURLWithPath: $0) }
       result(nil)
@@ -206,6 +213,11 @@ final class SegmentRecorder: NSObject, AVAudioRecorderDelegate {
   ]
 
   var onPaused: ((Bool) -> Void)?
+
+  /// The loudness heard, in dBFS, about 16 times a second while the app is in front and listening;
+  /// never in the background or with the phone locked. Only this one number leaves the recorder.
+  var onLevel: ((Double) -> Void)?
+  private var meterTimer: Timer?
   var feed: URL?
 
   private var target: URL?
@@ -233,6 +245,7 @@ final class SegmentRecorder: NSObject, AVAudioRecorderDelegate {
       observing = true
       NotificationCenter.default.addObserver(self, selector: #selector(onInterruption), name: AVAudioSession.interruptionNotification, object: session)
       NotificationCenter.default.addObserver(self, selector: #selector(onActive), name: UIApplication.didBecomeActiveNotification, object: nil)
+      NotificationCenter.default.addObserver(self, selector: #selector(onResignActive), name: UIApplication.willResignActiveNotification, object: nil)
     }
     try startPart()
   }
@@ -243,9 +256,26 @@ final class SegmentRecorder: NSObject, AVAudioRecorderDelegate {
     try? FileManager.default.removeItem(at: part)
     let r = try AVAudioRecorder(url: part, settings: Self.settings)
     r.delegate = self
+    r.isMeteringEnabled = true
     guard r.record() else { throw NSError(domain: "record", code: 1, userInfo: [NSLocalizedDescriptionKey: "the recorder would not start"]) }
     recorder = r
     parts.append(part)
+    if UIApplication.shared.applicationState == .active { startMetering() }
+  }
+
+  /// The loudness, every 60 ms, while a part is being written and the app is in front.
+  private func startMetering() {
+    meterTimer?.invalidate()
+    meterTimer = Timer.scheduledTimer(withTimeInterval: 0.06, repeats: true) { [weak self] _ in
+      guard let self, !self.paused, UIApplication.shared.applicationState == .active, let r = self.recorder, r.isRecording else { return }
+      r.updateMeters()
+      self.onLevel?(Double(r.averagePower(forChannel: 0)))
+    }
+  }
+
+  private func stopMetering() {
+    meterTimer?.invalidate()
+    meterTimer = nil
   }
 
   static func partURL(_ target: URL, _ n: Int) -> URL {
@@ -268,6 +298,7 @@ final class SegmentRecorder: NSObject, AVAudioRecorderDelegate {
 
   /// Close the part being written, so it is complete on disk.
   private func closePart() {
+    stopMetering()
     recorder?.stop()
     recorder = nil
   }
@@ -289,15 +320,27 @@ final class SegmentRecorder: NSObject, AVAudioRecorderDelegate {
       #if DEBUG
       NSLog("speech: interrupted; %d part(s) kept", parts.count)
       #endif
+      onLevel?(-160)
       onPaused?(true)
     } else if paused, shouldResume || UIApplication.shared.applicationState == .active {
       resume()
     }
   }
 
-  /// Back in the app after an interruption that did not hand the microphone back.
+  /// Back in the app after an interruption that did not hand the microphone back, or after the
+  /// phone was locked: the glow follows the voice again.
   @objc private func onActive() {
-    if target != nil && paused { resume() }
+    guard target != nil else { return }
+    if paused {
+      resume()
+    } else if recorder?.isRecording == true {
+      startMetering()
+    }
+  }
+
+  /// Out of sight (the phone locked, the app switcher, Control Centre): no loudness is sent.
+  @objc private func onResignActive() {
+    stopMetering()
   }
 
   private func resume() {

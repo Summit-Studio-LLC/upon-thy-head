@@ -19,6 +19,8 @@ import android.util.Log
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.Executors
+import kotlin.math.log10
+import kotlin.math.sqrt
 
 /**
  * Records the microphone to AAC in ADTS parts, the Android twin of the iPhone's `SegmentRecorder`
@@ -53,6 +55,8 @@ class SegmentRecorder(private val context: Context) {
 
         /** Samples read from the microphone at a time: 20 ms. */
         private const val CHUNK = RATE / 50
+        /** Loudness for the recording glow: one reading every three reads (60 ms). */
+        private const val LEVEL_SAMPLES = CHUNK * 3
 
         fun partFile(target: File, n: Int): File = File(target.parentFile, "${target.nameWithoutExtension}.part$n.aac")
 
@@ -69,6 +73,11 @@ class SegmentRecorder(private val context: Context) {
 
     /** True while the system has the microphone; false when it gives it back. Main thread. */
     var onPaused: ((Boolean) -> Unit)? = null
+
+    /** The microphone's loudness in dBFS, about 16 times a second, only while the app is on
+     *  screen ([MainActivity.visible]): the recording glow follows it (PR #3). Never sent with the
+     *  screen off or the app out of sight, and nothing of the sound but this one number. Main thread. */
+    var onLevel: ((Double) -> Unit)? = null
 
     /** Tests: at [stop], the finished file is replaced by a copy of this one. */
     var feed: File? = null
@@ -202,6 +211,8 @@ class SegmentRecorder(private val context: Context) {
         val info = MediaCodec.BufferInfo()
         var fed = 0L // samples given to the encoder: its clock, which skips the time paused
         var wasPaused = false
+        var levelSq = 0.0
+        var levelCount = 0
         // frames that came out of the encoder while no part was open (just after a pause)
         val waiting = ArrayList<ByteArray>()
         val adtsHeader = Adts.header(RATE, 1)
@@ -258,11 +269,34 @@ class SegmentRecorder(private val context: Context) {
                         out?.let { try { it.close() } catch (_: Exception) {} }
                         out = null
                         if (debuggable) Log.i(TAG, "recording: paused; $partCount part(s) kept")
+                        // the glow settles: nothing is being heard
+                        levelSq = 0.0
+                        levelCount = 0
+                        main.post { onLevel?.invoke(-160.0) }
                     } else {
                         if (debuggable) Log.i(TAG, "recording: listening again")
                     }
                 }
                 if (nowPaused || n == 0) { drain(false); continue }
+                if (MainActivity.visible) {
+                    var sq = 0.0
+                    for (k in 0 until n) {
+                        val v = pcm[k].toDouble()
+                        sq += v * v
+                    }
+                    levelSq += sq
+                    levelCount += n
+                    if (levelCount >= LEVEL_SAMPLES) {
+                        val rms = sqrt(levelSq / levelCount) / 32768.0
+                        val db = if (rms > 1e-8) 20.0 * log10(rms) else -160.0
+                        levelSq = 0.0
+                        levelCount = 0
+                        main.post { onLevel?.invoke(db) }
+                    }
+                } else {
+                    levelSq = 0.0
+                    levelCount = 0
+                }
                 var off = 0
                 while (off < n) {
                     val i = encoder.dequeueInputBuffer(10_000)
