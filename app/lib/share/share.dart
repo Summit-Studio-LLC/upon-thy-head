@@ -191,7 +191,8 @@ class NativeShareApi implements ShareApi {
     }
   }
 
-  /// Android: the link onto the clipboard marked sensitive (ClipDescription.EXTRA_IS_SENSITIVE).
+  /// The link onto the clipboard, kept private: on Android marked sensitive
+  /// (ClipDescription.EXTRA_IS_SENSITIVE), on iPhone local only (never Universal Clipboard).
   static Future<void> copySensitive(String text) => _channel.invokeMethod<void>('copy', {'text': text});
 
   /// Tests: whether the system share sheet is up, and the paper this phone's region uses.

@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../data/blessing.dart';
-import '../not_yet.dart';
 import '../strings.dart';
 import '../theme.dart';
 import '../widgets/icons.dart';
@@ -248,8 +247,9 @@ class ShareSheetState extends State<ShareSheet> {
   void _copy() {
     final url = _url;
     if (url == null) return;
-    // Android: marked sensitive, so its copy preview shows dots, never the link (which holds the key)
-    unawaited(Phone.android ? NativeShareApi.copySensitive(url) : Clipboard.setData(ClipboardData(text: url)));
+    // The link holds the key. Android marks it sensitive, so its copy preview shows dots; iPhone
+    // keeps it local, off Universal Clipboard.
+    unawaited(NativeShareApi.copySensitive(url).catchError((Object _) => Clipboard.setData(ClipboardData(text: url))));
     _copiedTimer?.cancel();
     setState(() => _copied = true);
     SemanticsService.sendAnnouncement(View.of(context), Strings.linkCopied, TextDirection.ltr);

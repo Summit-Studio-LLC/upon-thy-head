@@ -104,6 +104,12 @@ enum ShareChannel {
         return result(FlutterError(code: "link", message: "not a link", details: nil))
       }
       present(ShareItem(item: url, subject: args["title"] as? String ?? ""), result)
+    case "copy":
+      // A link holds its key, so it stays on this phone: local only, never synced by Universal
+      // Clipboard to the person's other devices. No expiry, as on Android: pasting can take a while.
+      let text = args["text"] as? String ?? ""
+      UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: text]], options: [.localOnly: true])
+      result(nil)
     case "receiving":
       BlessingInbox.ready(result)
     #if DEBUG
