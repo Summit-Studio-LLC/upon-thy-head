@@ -223,6 +223,9 @@ enum LockChannel {
     view.backgroundColor = UIColor(red: 0x0B / 255, green: 0x09 / 255, blue: 0x07 / 255, alpha: 1)
     let key = FlutterDartProject.lookupKey(forAsset: "assets/sky/cover.jpg")
     if let path = Bundle.main.path(forResource: key, ofType: nil) { view.image = UIImage(contentsOfFile: path) }
+    // an image view lets touches through by default: a tap on the cover must not press, unseen,
+    // a control of the page beneath while it waits for Dart's answer
+    view.isUserInteractionEnabled = true
     view.accessibilityElementsHidden = true
     // what is beneath (the Flutter view, with the page that was showing) is hidden from VoiceOver
     // too while covered: the cover hides only the eye, and it stays up until Dart has answered
