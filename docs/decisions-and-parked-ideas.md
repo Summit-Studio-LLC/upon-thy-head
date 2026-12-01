@@ -6,6 +6,74 @@ Kept so nothing said in conversation is lost. Newest decisions first. Dates are 
 
 ### 2026-11-30
 
+- **OsintOwl's PRs #1 (website) and #2 (iOS) ported onto master as fresh commits (Noah's brief to the pr12 lane).** Both branched from `0692bd9` (2026-11-18), 184 commits behind. Nothing was merged, rebased, pushed or commented on GitHub, and no website deploy was made. Each ported commit credits OsintOwl.
+  - **PR #1, taken:**
+    - Env limits fall back to their defaults when empty, mistyped, zero or negative (`positiveInt`): `ac0e241`.
+    - A legacy pass also has 3 MiB a day (PROTOCOL.md updated): `0d5d317`.
+    - App Attest refuses a leaf that is a CA, and gives every certificate's start date a minute's grace for clock skew: `443ef61`.
+    - Play Integrity signs in again once on a 401: `485eccd`.
+    - A body cut off mid-stream is read as empty and refused, not thrown to Next's log: `4a88390`.
+    - `nosniff`, `no-referrer` and `X-Frame-Options: DENY` on every page except `/api` and `/b`, which set their own: `a4e2881`. Checked on a local production build: `/.well-known` still answers JSON, and the browser test passed (73 checks).
+    - The shared page opens a month or year an older app wrote at its light, checked by local month or year; docs list `reworded`: `7c74af2`. The app side is `0b6708a` (PR #3 lane).
+    - PROTOCOL fixes (a ring record's version; Neon does not erase at expiry) and the Play example's package casing in `stores.js`: `92aea7b`.
+  - **PR #1, already on master:**
+    - The newcomer bypass in the limiter, hashed bearer compare and `/api/status` closed without `CRON_SECRET`: `92f6666`.
+    - Proof admission shared by challenge and prove (`proof-newcomers` plus a `proof-work` ceiling) and the ASN.1 tags in the nonce (`appAttestNonce`), both `8c095f3`.
+    - A conditional daily spend in every store and 503 on storage failures: `46cbe98`.
+    - One Play sign-in shared, and 429/5xx answered 503: `8c095f3`.
+    - The 415 media-type check: `8c095f3`.
+    - The assetlinks package casing: `e90ad98`.
+    - The browser test's 512 KiB oversize: `ef126c7`.
+    - C1 controls refused in `keptBy`: `clean()` already did it.
+  - **PR #1, left out (Claude's choices, open to change):**
+    - The limiter's `peek`/`takeAll`/`ceiling` rewrite. `92f6666` already closed the bypass, and create now takes its allowance before reading the body, on purpose.
+    - Refunding the budget after three id collisions, and after a failed alert. A 128-bit collision does not happen. An alert refund brings no retry, because the next request does not cross the line again.
+    - The read-only `spent()` for `/api/status`. The owner-only call writes an empty day row, which is swept after three days.
+    - Tolerating Postgres `23505` in table creation. The tables exist in production, and a lost race answers one 503, then retries.
+    - The failed-guess limit on `/api/status` and `/api/sweep`. The compare is constant-time on hashes of a random secret, and an in-memory, per-instance count adds little.
+    - The App Attest AT flag. Apple's signed nonce already binds every byte of authData, and the credential id is checked, so the flag adds no protection and could only refuse a real phone.
+    - Chains longer than two, and caching Apple's root.
+    - Permissions-Policy: named in the PR text, absent from its code.
+  - **PR #2, taken:**
+    - A PDF's temporary name is its last part only, and never `.` or `..`: `1751df8`.
+    - A file handed to the app is read off the main thread, one at a time in order; Inbox goes once empty: `c643b78`.
+    - The lock cover takes touches, so a tap never reaches the hidden page: `c5c1864`.
+    - A second location ask joins the first, so the prompt count cannot stick above zero and stop the cover: `dbd6376`.
+    - Headphones unplugged pause playback, and the finish is told to Dart on the main thread: `2324dd3`.
+    - The speech word-range guard, and cancelling the result task when the new engine fails: `4313dae`.
+  - **PR #2, already on master:**
+    - Inbox cleanup that never leaves Inbox, and its sweep by age: `9ca67e1`.
+    - The read capped one byte past the limit.
+    - `debugItems` debug-only: `9ca67e1`.
+    - The `.blessing` temp file written with complete protection and only its last name part. The PDF already was written with complete protection.
+    - tmp/share cleaned at launch (`home_screen.dart`).
+    - The lock cover's epoch and fail-closed return: `0a0f74a`.
+    - `accessibilityViewIsModal`, the page hidden from VoiceOver, and the screen-changed notices: `5b313a9`.
+    - The speech trace debug-only: `80cb56b`.
+  - **PR #2, left out (Claude's choices, open to change):**
+    - The swipe-down dismissal delegate and the re-polling completion handler. On master a swiped-down sheet already closes, answers Dart and removes tmp/share: proven in 2026-11-16's share acceptance, and again today on the iPhone 17 Pro simulator with this code (a drag down from the sheet's top edge; tmp/share gone). Taking over UIActivityViewController's presentation delegate risks its own behaviour.
+    - The extra `applicationState` checks in the cover. Master's `asked` counter already stops an old answer lifting a newer cover.
+    - The `NSLock` round the speech trace. It runs in debug builds only. The PR's text also names a lock on the recogniser's finish callbacks, which is not in its code, and that callback runs on one queue anyway.
+    - Protecting the share folder itself. The files in it are protected.
+    - **The clipboard `copy` method (local-only, gone after 120 s).** It is not taken: iOS Dart copies a link with `Clipboard.setData`, and only Android calls `copySensitive`. See the question below.
+  - **Proven:**
+    - Website: `pnpm test` passes 116 of 116, the new tests each failing without their fix, and `pnpm build` is clean.
+    - iOS: `flutter build ios --simulator --debug` built, compiling PR #2's Swift for the first time.
+    - Focused Dart tests passed (share, share race, receive, lock return, lock place: 59).
+    - The swipe-down look on the simulator, described above.
+    - A film of the one visible change, the shared page opening a "December 2026" written as the 15th (refused before, opened after; "January 2027" still refused). It is in `design/sim/pr12/ios-visual-changes.mp4` (git-ignored), with times in `visual-changes.txt`.
+  - **Not proven:**
+    - Headphone unplug: a simulator has none.
+    - A real iCloud-held file handed over while it downloads.
+    - A tap on the cover during a return that may lock.
+    - The App Attest skew against Apple's real certificates.
+    - The Play 401 retry against Google.
+    - The headers on Vercel itself.
+    - The full Flutter suite and `flutter analyze`: left to the coordinator's gate.
+  - **Question for Noah:**
+    - Should a copied link on iPhone stay off Universal Clipboard and expire? The link holds the key.
+    - Claude's recommendation: local-only, with no 2-minute expiry (Android sets no expiry either, and a person may take longer than two minutes to paste). That needs the Swift `copy` method plus a one-line Dart change in `share_sheet.dart`.
+
 - **Android 1.2.0 (build 18), with search, is sent to Google's review (Noah: "please publish it and also prepare 1.2 with search for publishing as well").**
   - **Bundle:** built from `765d276` with `tool/play_bundle.sh` (49 MB, signed with the upload key). The code is the same as iPhone build 18; the full check had passed on it (analyze clean, 1,152 passed and 1 skipped). Uploaded in Play Console as a new production release "18 (1.2.0)": full rollout, all targeted countries, and the 4,322 phones and 3,401 tablets that 1.1 supports (no device lost).
   - **Release notes, in en-US, es-419, es-ES and es-US (Claude's wording, for Noah to overrule):** search leads, then one line on the rest (recordings kept until their words are saved, a sturdier speech download, less shown while locked, smaller fixes). The Spanish was cut to 485 characters to fit Play's 500. Polish's numbers and ordinals line from the iPhone notes was left out, because the phone's own model behind that check runs only on iPhone.
