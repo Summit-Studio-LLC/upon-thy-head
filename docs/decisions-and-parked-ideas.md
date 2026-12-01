@@ -6,6 +6,61 @@ Kept so nothing said in conversation is lost. Newest decisions first. Dates are 
 
 ### 2026-11-30
 
+- **OsintOwl's PR #3 (Android locked playback, phone check, voice-reactive recording glow, native and shared hardening) ported onto master as fresh commits (Noah's brief to the pr3 lane).** It branched from `0692bd9` (2026-11-18), 184 commits behind. Nothing was merged, rebased, pushed or commented on GitHub. Each ported commit credits OsintOwl as co-author. **The PR says it was installed and verified on a physical Android phone (the contributor's claim, not checked here):** it would be the first time any of this code ran on one. Everything below was seen on the Pixel 3a emulator (Android 14) and the iPhone 17 Pro simulator only.
+  - **Taken:**
+    - Android locked playback, task 18 (`PlaybackService.kt`, `PlayerChannel.kt`): `4913bfb`. A media-playback foreground service runs while the review page plays. Its notification says only "Listening to a recording" / "Escuchando una grabación": no title, name, date, length or words, and no MediaSession. Leaving the app no longer pauses. Headphones coming out, a call or another player, the end, or a swipe from recent apps do. *Claude's changes to the PR:* a **Pause** button on the notification (the PR had none); a notification sound only ducks it rather than pausing it; load errors stay terse in release. *And `17368ef`:* the channel is default importance with no sound or vibration, like the recording's, because a Pixel hides a low-importance notification on the lock screen.
+    - Android phone check, behind `--dart-define=PHONE_CHECK=true` (`PhoneCheck.kt`, Android branches in `lib/check/checks.dart`): `83f5a4d`. *Claude's change:* the two prepared recordings go only into debug and profile builds, so a release build can never carry them. `unzip -l`: a plain debug apk has no `phone_check/`; a PHONE_CHECK debug apk has `en.m4a` and `es.m4a`. The release side was not built (the brief forbids release builds), so it rests on the build file. `NotYet.lockedListening` went (unused).
+    - `file://` dropped from the two VIEW filters, and refused in code for View and Share: `045bb8c`.
+    - The RecordingService start/stop race (a stop before the service is up no longer crashes the app): `18c22a9`.
+    - One process-wide thread for SpeechChannel's joins: `268b247` (the rest of "process-scoped channels" is already on master, below).
+    - Cancel closes the model download's open connection: `90c35a0`.
+    - A start failure logs only the kind of error in release (it could name the recording's file): `54c6995`.
+    - The blessing reader: 64-bit extremes in `offset` and a change's `at` refused, not crashing; `restart` read as reworded; a month or year in this month or year accepted wherever its light sits. Also "Kept by" held to the full clean-text rule: `0b6708a`, in step with the website's `7c74af2` (pr12 lane).
+    - Polish: a filler never takes a paragraph break or half a quote with it. *Claude's addition:* a closing quote before the filler stays too: `affbceb`. Rule 3 holds: only the filler and its own spacing are removed.
+    - Settings written to a temp file and renamed, one write after another; a wrong type on disk reads as its default. `AppLock.init` stays locked when the phone cannot say what lock it has (if the lock is wanted). The Settings switch does nothing while a prompt is up: `40ba029`.
+    - Noto Color Emoji named as a fallback after Apple Color Emoji: `96233d5`. A family name only; **no font is bundled, so the app does not grow.**
+    - `WORDS_TRACE` gating: a debug build no longer writes spoken words to logcat or `words_text/` unless built with `--dart-define=WORDS_TRACE=true`, which `tool/android_words.sh` now passes. AndroidWords job dedup: the same recording is never written twice at once: `a74d90e`.
+    - Deleting a blessing deletes Android's words-in-progress place file at once. Done here by the store itself, not through AndroidWords: `9605216`.
+    - A recorder that starts after a Discard or a close is stopped again: `858065c`.
+    - Reduce Motion in `Fade`: `5cd48da`. The review player never polls after its page is gone: `74c3bf4`. The finish sheet hides the page beneath from a screen reader: `8d4dfa0`.
+    - **The voice-reactive recording glow, in its own two commits so it can be reverted alone:** `28bdb40` (Dart) and `4d933a8` (Android and iPhone loudness). The level is its own ValueNotifier, read by the sky's ticker through two engine values. There is no `notifyListeners` at each reading, and a test checks that. Loudness is sent only while listening with the app in front: never with the screen off, the phone locked or the app out of sight; -160 at a pause. With Reduce Motion the reach holds still and only the brightness follows. In silence the glow is a little smaller and dimmer than before (the PR's numbers), which leaves room for the voice.
+    - A test that a delete whose links are still stopping when the lock comes on shows nothing: `2e9be66` (the guard itself was already on master).
+  - **Already on master:**
+    - Precision-aware writing of a month or year: `b83dffe` (the PR's reader side is taken above).
+    - The phone check's turn and close races: `9472338`, `17652b0`, `adf7d70`. A failed mic start and "could not start": `3eb43e3`, `1c603db`, `a6ac98a`.
+    - Back closes the family menu: `a2a6720`. The lock cover on a new activity, and hidden from TalkBack: `0a0f74a`, `5b313a9`. One words channel, keep-awake on a new activity, quiet release logs: `2f5858c`, `8648ac2`, `55285c6`.
+    - Targeted SQL for the words and the recording, live copies updated, no erase while words are being written (the PR's `saveTranscript`, `_applyTranscript` and in-flight erase): `84ecff8`, `1f317ee`, `e02769b`. The hand-over removal when not every blessing travelled: `e02769b`; master names what the link did not carry, where the PR withheld Delete.
+    - Hand-over and share-sheet late-link races, and the share file name's byte cap (in Dart): `13ad576`. A ring adding one speaks of one: `ce8c632`.
+    - Year labels on a long date bar: `2d2db3d`. `_dating` reset on close: `d8149e8`. ListenBar at the largest text: `b206ce0`. A name ending `.blessing` with many dots (`pathSuffix`): `1a4561b`.
+    - Play Integrity: no pass is kept any more, and the provider is shared: `a69fb84`.
+    - The model download's 416, range and size handling, and a Cancel that never waits: master's own ModelStore rewrite (the brief's `f02fa5d` to `6c0c668`). Only the socket close was missing, taken above.
+    - PIN, pattern or password unlock (`DEVICE_CREDENTIAL`): in the base and proven in task 11.
+  - **Left out (Claude's choices, open to change):**
+    - **The idle sky pause** (stopping the sky's ticker once settled). The stars twinkle with the clock, so it would freeze them on the home sky, a change to its look.
+    - **The streaming Whisper resample and the JNI checks in `uth_whisper.cpp`.** The two depend on each other (the streaming code needs the nullable native `resample`). Taking them means rebuilding the prebuilt libraries with `tool/android_whisper.sh` and a words check on the emulator showing the same samples. Worth its own task: the memory saving is real for long blessings (question 42).
+    - The rest of the PR's LockChannel rewrite (a set of prompts, `lastAuthAt`). The PIN screen never stopped the activity on either emulator (task 11).
+    - LinkChannel's Keystore key recovery. LocationChannel's several waiters. SegmentRecorder's write-failure, encoder-stall and end-of-stream flush changes. WordsChannel's `cannot`/`abort` changes. Adts tweaks. `proguard-rules.pro`: Flutter's release build already keeps native methods and manifest components, and Android 1.1 runs live.
+    - TextPainter disposal in the changes screen: hygiene only, with a risk of use after dispose.
+    - Thinning the date bar's ticks: a look change nobody asked for. `popUntil(PopupRoute)` on lock: only the language menus use one, and they hold nothing of a blessing.
+    - Moving a draft to the person's own ring when the lock comes before Begin: it would move a blessing someone meant for Emma after an ordinary unlock.
+    - `copySensitive` on iPhone: needs PR #2's Swift side, which pr12 did not port.
+    - The PR's own edits to AGENTS.md and the docs (this entry replaces them).
+  - **Proven:**
+    - `flutter analyze` clean. Focused `flutter test`: 316 pass across the touched files, including the PR's tests adapted (`recording_glow_test`, the blessing file, polish, settings and lock, AndroidWords, the late-start test), each new one seen failing without its fix. `:app:testDebugUnitTest`: 17 pass, including the new "Cancel closes the connection".
+    - Pixel 3a: recorded with known speech fed in place of the microphone. The glow lifts with the voice. On the review page, play, then the power button: playback goes on. The lock screen shows only "Listening to a recording"; expanded, Pause. Tapping it paused the player (it held at 0:13 of 0:20 once unlocked). An earlier run played a 33 s recording to its end with the phone locked. With "Remove animations" on, the read page shows and goes at once.
+    - iPhone 17 Pro simulator: builds, records Begin to Amen and keeps the file after the `SpeechChannel.swift` change. The glow follows loudness sent through the Swift channel's `debugLevel`.
+    - Films and stills are in `design/sim/pr3/` (`visual-changes.txt` gives the times).
+  - **Not proven:** anything on a real phone.
+    - A real voice on iPhone: the Mac's lid was closed, so the simulator's microphone heard silence and no words were written. Its glow was driven by `debugLevel`.
+    - The emoji fallback by eye: an emoji cannot be typed into the emulator by script, and Flutter may already fall back to the system font.
+    - The release side of the phone-check audio rule (no release build made).
+    - Headphones unplugged while locked, and the notification with TalkBack.
+    - The Play Console "media playback" foreground-service declaration still needs its form and video.
+  - **For Noah:**
+    - **The voice glow is a look to judge** (`design/sim/pr3/android-visual-changes.mp4`, 13–33 s; `ios-visual-changes.mp4`, 10–37 s). Claude recommends **keep**: it makes the screen feel like it is listening, stays gentle, and stills under Reduce Motion. A real voice on a real phone has not been seen; `28bdb40` and `4d933a8` revert it alone.
+    - **The emoji fallback:** keep. It costs nothing (a name only).
+    - **Section 14, question 4** is now built as described: a playback notification on Android, here with one Pause button and nothing of the blessing. Fine?
+
 - **OsintOwl's PRs #1 (website) and #2 (iOS) ported onto master as fresh commits (Noah's brief to the pr12 lane).** Both branched from `0692bd9` (2026-11-18), 184 commits behind. Nothing was merged, rebased, pushed or commented on GitHub, and no website deploy was made. Each ported commit credits OsintOwl.
   - **PR #1, taken:**
     - Env limits fall back to their defaults when empty, mistyped, zero or negative (`positiveInt`): `ac0e241`.
