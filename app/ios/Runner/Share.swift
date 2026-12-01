@@ -490,8 +490,6 @@ enum BlessingInbox {
       let urls = contexts.filter(\.isFileURL)
       NSLog("receive: launched with %d file(s)", urls.count)
       urls.forEach(receive)
-      // after the whole batch: one file's read must not wipe the folder the others are still in
-      removeEmptyInbox()
       // a universal link (the app was closed), or the simulator's stand-in for one
       let links = (connectionOptions?.userActivities ?? []).compactMap(webLink) + contexts.filter(isTestLink)
       links.forEach(receiveLink)
@@ -507,8 +505,6 @@ enum BlessingInbox {
       let urls = all.filter(\.isFileURL)
       NSLog("receive: opened with %d file(s)", urls.count)
       urls.forEach(receive)
-      // after the whole batch: one file's read must not wipe the folder the others are still in
-      removeEmptyInbox()
       let links = all.filter(isTestLink)
       links.forEach(receiveLink)
       return !urls.isEmpty || !links.isEmpty
@@ -578,13 +574,24 @@ enum BlessingInbox {
     sweepInbox()
   }
 
-  /// A file from iOS (any thread-safe point on the main thread).
+  /// Files are read here, one at a time in the order they came.
+  static let reader = DispatchQueue(label: "upon_thy_head.inbox", qos: .userInitiated)
+
+  /// A file from iOS, read off the main thread: one that Files keeps in iCloud may have to download
+  /// first, and the app must not freeze while it does (at launch, iOS would stop it).
   static func receive(_ url: URL) {
-    let item = read(url)
-    if listening, let c = ShareChannel.channel {
-      c.invokeMethod("incoming", arguments: item)
-    } else {
-      waiting.append(item)
+    reader.async {
+      let item = read(url)
+      DispatchQueue.main.async {
+        if listening, let c = ShareChannel.channel {
+          c.invokeMethod("incoming", arguments: item)
+        } else {
+          waiting.append(item)
+        }
+        // its copy is gone; the folder goes only once empty, so a file of the same handover still
+        // to be read keeps it
+        removeEmptyInbox()
+      }
     }
   }
 
